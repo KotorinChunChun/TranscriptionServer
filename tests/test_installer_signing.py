@@ -41,6 +41,7 @@ class InstallerSigningTests(unittest.TestCase):
                 (root / folder).mkdir(parents=True, exist_ok=True)
             (root / 'package.json').write_text('{"version":"0.1.14"}')
             (root / 'manifests/management-assets.json').write_text('[]')
+            (root / 'docs/openapi.json').write_text('{}')
             for file in ('README.md', 'launch-windows.cmd', 'scripts/start-server.ps1', 'scripts/Configure-LanFirewall.ps1', 'scripts/preservation.py'):
                 (root / file).write_text('fixture')
             (root / 'target/x86_64-pc-windows-msvc/release/TranscriptionServer.exe').write_bytes(b'core')
