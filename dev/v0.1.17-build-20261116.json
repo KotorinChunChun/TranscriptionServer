@@ -1,0 +1,55 @@
+{
+  "version": "0.1.17",
+  "buildConfiguration": "Release",
+  "target": "x86_64-pc-windows-msvc",
+  "sourceCommit": "70fa4d7097054732ebac3521a974402c0f4b3c46",
+  "installerCreated": false,
+  "releaseStatus": "unreleased-candidate",
+  "pythonTests": {
+    "total": 26,
+    "passed": 24,
+    "skipped": 2,
+    "failed": 0
+  },
+  "package": {
+    "zip": "TranscriptionServer-v0.1.17-candidate-70fa4d70-windows-x64.zip",
+    "bytes": 5755651,
+    "sha256": "48c29d7d1a6b88abd26568f878dc207d13a0c5e8efb6e9a4360651537a1e23e8",
+    "files": 477,
+    "zipCrc": true,
+    "zipMatchesBundle": true,
+    "staticCrtImports": true,
+    "imports": [
+      "bcryptprimitives.dll",
+      "kernel32.dll",
+      "ws2_32.dll",
+      "api-ms-win-core-synch-l1-2-0.dll",
+      "advapi32.dll",
+      "bcrypt.dll",
+      "iphlpapi.dll",
+      "ntdll.dll",
+      "crypt32.dll",
+      "KERNEL32.dll"
+    ]
+  },
+  "smoke": {
+    "version": "0.1.17",
+    "sourceCommit": "70fa4d7097054732ebac3521a974402c0f4b3c46",
+    "cli": "transcription-server 0.1.17",
+    "distribution": "program-only",
+    "releaseStatus": "unreleased-candidate",
+    "health": true,
+    "instanceOwnership": true,
+    "managementPage": true,
+    "assets": true,
+    "openApiVersion": true,
+    "isolatedJobsEmpty": true,
+    "gracefulShutdown": true,
+    "processStopped": true,
+    "exeBytes": 11023360,
+    "exeSha256": "5e3fad4cd8fd51eb6667b36de8531e19690f6f8f3ec61048a459ad8b8c89e8f6"
+  },
+  "identityMatches": 0,
+  "secretMatches": 0,
+  "artifactDirectory": "C:\\develop\\tool\\runtime\\TranscriptionServer-v0.1.17-20261116-release-verified"
+}
