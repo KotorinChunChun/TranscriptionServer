@@ -437,6 +437,49 @@ pub fn program(explicit: &Option<PathBuf>, root: &Path, name: &str) -> Option<Pa
 mod instance_tests {
     use super::*;
     #[test]
+    fn saved_http_origins_remain_allowed_after_reload() {
+        let root = std::env::temp_dir().join(format!("url-settings-{}", uuid::Uuid::new_v4()));
+        let data = root.join("data");
+        let settings = root.join("settings");
+        let record = root.join("process.json");
+        let args = || {
+            Args::try_parse_from([
+                "server",
+                "--instance-id",
+                "url-settings-fixture",
+                "--local",
+                "--port",
+                "48056",
+                "--data-dir",
+                data.to_str().unwrap(),
+                "--settings-dir",
+                settings.to_str().unwrap(),
+                "--process-record",
+                record.to_str().unwrap(),
+            ])
+            .unwrap()
+        };
+        let mut fixture = Runtime::load(args()).unwrap();
+        fixture.installed = true;
+        fixture.config.allow_origin = vec![
+            "http://client.example.test:8080".into(),
+            "https://client.example.test".into(),
+            "http://[::1]:48056".into(),
+        ];
+        fixture.save().unwrap();
+
+        let restored = Runtime::load(args()).unwrap();
+        assert_eq!(restored.config.allow_origin, fixture.config.allow_origin);
+        let policy = crate::network::Policy::new(&restored.config).unwrap();
+        for origin in &restored.config.allow_origin {
+            assert!(policy.origin(Some(origin)));
+        }
+        assert!(!policy.origin(Some("https://other.example.test")));
+        assert!(!policy.origin(Some("https://client.example.test/path")));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn private_instance_requires_explicit_local_ownership_and_keeps_shared_defaults_out() {
         for args in [
             vec!["server", "--instance-id", "transcript-cutter"],
