@@ -19,16 +19,8 @@ const LATEST: &str =
     "https://api.github.com/repos/KotorinChunChun/TranscriptionServer/releases/latest";
 pub const MARKER: &str = "<!-- transcription-server-runtime:rust -->";
 const MAX_SIZE: u64 = 512 * 1024 * 1024;
-pub fn version(value: &str) -> Result<[u16; 3]> {
-    let pieces = value.split('.').collect::<Vec<_>>();
-    if pieces.len() != 3
-        || pieces
-            .iter()
-            .any(|s| s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()))
-    {
-        bail!("版番号はX.Y.Z形式です")
-    }
-    Ok([pieces[0].parse()?, pieces[1].parse()?, pieces[2].parse()?])
+pub fn version(value: &str) -> Result<[u16; 4]> {
+    crate::version::components(value).context("版番号はX.Y.ZまたはX.Y.Z.N形式です")
 }
 pub fn hash(path: &Path) -> Result<String> {
     let mut file = std::fs::File::open(path)?;
@@ -521,6 +513,31 @@ mod tests {
         assert!(url.query().is_none());
         manifest["assetName"] = "../unknown.exe".into();
         assert!(public_download(&manifest).is_err());
+    }
+
+    #[test]
+    fn corrections_keep_the_full_asset_identity_and_sort_numerically() {
+        let mut release = fixture();
+        release["tag_name"] = json!("v0.2.0.10");
+        release["assets"][0]["name"] = json!("TranscriptionServer-v0.2.0.10-setup-x64.exe");
+        for current in ["0.2.0", "0.2.0.9"] {
+            let manifest = parse(&release, current).unwrap().unwrap();
+            assert_eq!(manifest["version"], "0.2.0.10");
+            let (name, url) = public_download(&manifest).unwrap();
+            assert_eq!(
+                url.path(),
+                format!("/{REPOSITORY}/releases/download/v0.2.0.10/{name}")
+            );
+        }
+        for current in ["0.2.0.10", "0.2.0.11", "0.2.1"] {
+            assert!(parse(&release, current).unwrap().is_none());
+        }
+        assert_eq!(version("0.2.0").unwrap(), version("0.2.0.0").unwrap());
+        for invalid in ["0.2.0.", "0.2.0.01", "0.2.0.65536", "0.2.0.1.2"] {
+            assert!(version(invalid).is_err());
+        }
+        release["prerelease"] = json!(true);
+        assert!(parse(&release, "0.2.0").is_err());
     }
     #[tokio::test]
     #[ignore = "公開サービスへ匿名でアクセスして実際の配布物を照合する"]

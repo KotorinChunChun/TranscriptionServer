@@ -443,6 +443,12 @@ mod tests {
             altered[key] = value;
             assert!(validate(&altered, &folder).is_err());
         }
+        let correction = folder.join("TranscriptionServer-v0.1.0.1-setup-x64.exe");
+        fs::copy(&installer, &correction).unwrap();
+        let mut corrected_plan = plan.clone();
+        corrected_plan["version"] = json!("0.1.0.1");
+        corrected_plan["installer"] = json!(correction);
+        assert!(validate(&corrected_plan, &folder).is_ok());
         fs::remove_dir_all(base).unwrap();
     }
     #[test]

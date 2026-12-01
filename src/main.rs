@@ -38,6 +38,7 @@ mod timing;
 mod tls;
 mod update_apply;
 mod updates;
+mod version;
 use clap::Parser;
 fn main() -> anyhow::Result<()> {
     let runtime = tokio::runtime::Builder::new_multi_thread()

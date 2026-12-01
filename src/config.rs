@@ -6,10 +6,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const VERSION: &str = env!("TRANSCRIPTION_PRODUCT_VERSION");
 pub const APP_ID: &str = "{6C0A7E36-24C5-4D67-8D18-0677E953741B}";
 #[derive(Parser, Debug)]
-#[command(version, about = "TranscriptionServer — LAN文字起こしサーバー")]
+#[command(version = VERSION, about = "TranscriptionServer — LAN文字起こしサーバー")]
 pub struct Args {
     /// Skip automatic startup preparation (offline/development use).
     #[arg(long)]

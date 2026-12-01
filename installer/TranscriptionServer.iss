@@ -41,6 +41,9 @@ RestartApplications=no
 UninstallDisplayIcon={app}\TranscriptionServer.exe
 SetupLogging=yes
 VersionInfoVersion={#AppVersion}
+VersionInfoProductVersion={#AppVersion}
+VersionInfoTextVersion={#AppVersion}
+VersionInfoProductTextVersion={#AppVersion}
 
 [Languages]
 Name: "japanese"; MessagesFile: "compiler:Languages\Japanese.isl"

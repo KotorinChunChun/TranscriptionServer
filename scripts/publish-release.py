@@ -13,6 +13,20 @@ from installer_signing import verify_installer
 
 ROOT=Path(__file__).resolve().parents[1]
 
+def verify_checksums(assets, manifest):
+    expected={file.name:file for file in assets}
+    seen=set()
+    for line in manifest.read_text(encoding='utf-8').splitlines():
+        digest,separator,name=line.partition('  ')
+        if not separator or name not in expected or name in seen or not re.fullmatch(r'[0-9a-f]{64}',digest):
+            raise SystemExit('Invalid release checksum manifest')
+        with expected[name].open('rb') as stream:
+            if hashlib.file_digest(stream,'sha256').hexdigest()!=digest:
+                raise SystemExit('Checksum mismatch')
+        seen.add(name)
+    if seen!=expected.keys():
+        raise SystemExit('Release checksum manifest is incomplete')
+
 def main():
     p=argparse.ArgumentParser()
     p.add_argument('--repository',required=True,help='owner/name; new private repository only')
@@ -28,9 +42,7 @@ def main():
             output/f'TranscriptionServer-v{version}-setup-x64.exe',output/'SHA256SUMS.txt']
     if any(not f.is_file() for f in assets):raise SystemExit('Build release assets first')
     verify_installer(assets[2])
-    for line in assets[-1].read_text().splitlines():
-        expected,name=line.split('  ',1)
-        if hashlib.file_digest((output/name).open('rb'),'sha256').hexdigest()!=expected:raise SystemExit('Checksum mismatch')
+    verify_checksums(assets[:-1],assets[-1])
     if not a.publish:
         print(json.dumps({'repository':a.repository,'private':True,'tag':tag,'assets':[f.name for f in assets]}));return
     env=dict(os.environ,GIT_TERMINAL_PROMPT='0',GCM_INTERACTIVE='Never')

@@ -32,7 +32,17 @@ def main():
     subprocess.run(['cargo','build','--release','--locked','--target',target,'--config','target.x86_64-pc-windows-msvc.rustflags=["-C","target-feature=+crt-static"]','-j','4'],cwd=ROOT,check=True)
     core=ROOT/'target'/target/'release'/'TranscriptionServer.exe'
     import pefile
-    imports=[entry.dll.decode().lower() for entry in pefile.PE(str(core)).DIRECTORY_ENTRY_IMPORT]
+    with pefile.PE(str(core)) as image:
+        imports=[entry.dll.decode().lower() for entry in image.DIRECTORY_ENTRY_IMPORT]
+        info=image.VS_FIXEDFILEINFO[0]
+        parts=[int(part) for part in version.split('.')]
+        if len(parts)==3:
+            parts.append(0)
+        major,minor,patch,correction=parts
+        high=(major << 16) | minor
+        low=(patch << 16) | correction
+        if (info.FileVersionMS,info.FileVersionLS,info.ProductVersionMS,info.ProductVersionLS)!=(high,low,high,low):
+            raise SystemExit('Rust EXE version does not match the release version')
     if any('vcruntime' in name or 'python' in name for name in imports):raise SystemExit('Rust core must not require Python or a separate VC runtime')
     shutil.copy2(core,bundle/'TranscriptionServer.exe')
     ui=bundle/'dist';ui.mkdir(exist_ok=True)
