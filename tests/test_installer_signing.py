@@ -1,4 +1,5 @@
 """Release gates must fail before packaging/publication, not merely log errors."""
+from contextlib import nullcontext
 import hashlib
 import importlib.util
 import json
@@ -35,20 +36,20 @@ class InstallerSigningTests(unittest.TestCase):
                 self.assertEqual(args[0][-4:], ['-Mode', 'Verify', '-Path', str(setup.resolve())])
                 self.assertTrue(options['check'])
 
-    def run_build(self, mode):
+    def run_build(self, mode, version='0.1.14'):
         module = load('build-release')
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             for folder in ('dist/downloads', 'manifests', 'scripts', 'docs', 'installer', 'target/x86_64-pc-windows-msvc/release'):
                 (root / folder).mkdir(parents=True, exist_ok=True)
-            (root / 'package.json').write_text('{"version":"0.1.14"}')
+            (root / 'package.json').write_text(json.dumps({'version': version}))
             (root / 'manifests/management-assets.json').write_text('[]')
             (root / 'docs/openapi.json').write_text('{}')
             for file in ('README.md', 'launch-windows.cmd', 'scripts/start-server.ps1', 'scripts/Configure-LanFirewall.ps1', 'scripts/preservation.py'):
                 (root / file).write_text('fixture')
             (root / 'target/x86_64-pc-windows-msvc/release/TranscriptionServer.exe').write_bytes(b'core')
-            out = root / 'release/v0.1.14'
-            setup = out / 'TranscriptionServer-v0.1.14-setup-x64.exe'
+            out = root / 'release' / f'v{version}'
+            setup = out / f'TranscriptionServer-v{version}-setup-x64.exe'
             events = []
 
             def preflight():
@@ -72,11 +73,21 @@ class InstallerSigningTests(unittest.TestCase):
                 path.write_bytes(b'signed-and-verified')
 
             options = ['--portable-release'] if mode == 'portable' else ['--iscc', str(root / 'ISCC.exe')]
+            major, minor, revision, correction = (list(map(int, version.split('.'))) + [0])[:4]
+            high = (major << 16) | minor
+            low = (revision << 16) | correction
+            info = SimpleNamespace(FileVersionMS=high, FileVersionLS=low ^ (mode == 'version-mismatch'),
+                                   ProductVersionMS=high, ProductVersionLS=low)
+            image = SimpleNamespace(DIRECTORY_ENTRY_IMPORT=[], VS_FIXEDFILEINFO=[info])
+            pefile = SimpleNamespace(PE=lambda _: nullcontext(image))
             with patch.object(module, 'ROOT', root), patch.object(module, 'git', side_effect=lambda *args: '' if args[0] == 'status' else 'fixture-commit'), \
                  patch.object(module, 'check_installer_signing', side_effect=preflight), patch.object(module, 'sign_installer', side_effect=sign), \
-                 patch.object(module.subprocess, 'run', side_effect=command), patch.dict(sys.modules, {'pefile':SimpleNamespace(PE=lambda _:SimpleNamespace(DIRECTORY_ENTRY_IMPORT=[]))}), \
+                 patch.object(module.subprocess, 'run', side_effect=command), patch.dict(sys.modules, {'pefile': pefile}), \
                  patch.object(sys, 'argv', ['build-release.py', *options]):
                 if mode in ('success', 'portable'): module.main()
+                elif mode == 'version-mismatch':
+                    with self.assertRaisesRegex(SystemExit, 'Rust EXE version does not match'):
+                        module.main()
                 else:
                     with self.assertRaises(RuntimeError): module.main()
             if mode == 'preflight-failure':
@@ -86,14 +97,19 @@ class InstallerSigningTests(unittest.TestCase):
                 self.assertEqual(events, ['preflight', 'compile', 'iscc', 'sign'])
                 self.assertFalse((out / 'SHA256SUMS.txt').exists())
                 self.assertFalse(list(out.glob('*.zip')))
+            elif mode == 'version-mismatch':
+                self.assertEqual(events, ['preflight', 'compile'])
+                self.assertFalse(setup.exists())
+                self.assertFalse((out / 'SHA256SUMS.txt').exists())
             elif mode == 'portable':
                 self.assertEqual(events, ['compile'])
-                archive = out / 'TranscriptionServer-v0.1.14-windows-x64.zip'
+                archive = out / f'TranscriptionServer-v{version}-windows-x64.zip'
                 self.assertEqual(set(f.name for f in out.iterdir()), {'TranscriptionServer', archive.name, 'SHA256SUMS.txt'})
                 with ZipFile(archive) as payload:
                     build = json.loads(payload.read('TranscriptionServer/BUILD.json'))
                     self.assertEqual(build['releaseStatus'], 'release')
                     self.assertEqual(build['gitCommit'], 'fixture-commit')
+                    self.assertEqual(build['version'], version)
                 self.assertEqual((out / 'SHA256SUMS.txt').read_text().strip(),
                                  hashlib.sha256(archive.read_bytes()).hexdigest() + '  ' + archive.name)
             else:
@@ -104,6 +120,8 @@ class InstallerSigningTests(unittest.TestCase):
     def test_signing_failure_stops_before_archives_and_checksums(self): self.run_build('signature-failure')
     def test_checksums_use_verified_signed_installer(self): self.run_build('success')
     def test_portable_release_ships_only_checked_zip(self): self.run_build('portable')
+    def test_portable_correction_keeps_four_components(self): self.run_build('portable', '0.1.14.1')
+    def test_version_mismatch_stops_before_setup(self): self.run_build('version-mismatch', '0.1.14.1')
 
     def test_unsigned_installer_cannot_reach_credentials_or_network(self):
         module = load('publish-release')
