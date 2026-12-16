@@ -52,6 +52,40 @@ pub struct App {
     pub update_state: Mutex<Value>,
     pub update_busy: AtomicBool,
 }
+#[cfg(all(test, windows))]
+impl App {
+    pub(crate) async fn wait_for_maintenance(&self) {
+        use tokio::time::{Duration, sleep, timeout};
+        timeout(Duration::from_secs(90), async {
+            while self.maintenance.load(Ordering::Acquire) {
+                sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| {
+            panic!(
+                "準備・管理処理の完了待ちが期限切れ: {}",
+                self.management.lock().unwrap()["state"]
+            )
+        });
+    }
+
+    pub(crate) async fn close_fixture(self: Arc<Self>) {
+        use tokio::time::{Duration, sleep, timeout};
+        self.stop.cancel();
+        timeout(Duration::from_secs(15), async {
+            while Arc::strong_count(&self) != 1 {
+                sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("試験サーバーのタスクが終了しませんでした");
+        self.supervisor.terminate().unwrap();
+        crate::scheduler::wait_scope(&self.supervisor)
+            .await
+            .unwrap();
+    }
+}
 impl App {
     #[cfg(test)]
     pub async fn new(runtime: Runtime) -> Result<Arc<Self>> {

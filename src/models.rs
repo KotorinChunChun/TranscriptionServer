@@ -1442,7 +1442,7 @@ mod tests {
                 .iter()
                 .any(|r| r["id"] == "haas/haas-ja-v1.0" && r["restartRequired"] == true)
         );
-        app.stop.cancel();
+        app.close_fixture().await;
         let restarted = App::new(runtime("second-data")).await.unwrap();
         restarted.scheduler.lock().unwrap().test_memory = Some((131072, 131072));
         let id = "haas/haas-ja-v1.0";
@@ -1504,13 +1504,7 @@ mod tests {
                 .await
                 .is_err()
         );
-        for _ in 0..300 {
-            if !restarted.maintenance.load(Ordering::Acquire) {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-        assert!(!restarted.maintenance.load(Ordering::Acquire));
+        restarted.wait_for_maintenance().await;
         assert_eq!(restarted.management.lock().unwrap()["totalCount"], 2);
         assert_eq!(restarted.management.lock().unwrap()["state"], "error");
         assert_eq!(
@@ -1520,13 +1514,7 @@ mod tests {
         assert!(staged.join("haas-ja-v1.0.weights").exists());
         assert!(action(restarted.clone(), json!({"action":"delete-all","confirm":"delete-all-models","models":["whisper/tiny"]})).await.is_err());
         action(restarted.clone(), json!({"action":"delete-all","confirm":"delete-all-models","models":[id,"auxiliary/silero-vad"]})).await.unwrap();
-        for _ in 0..300 {
-            if !restarted.maintenance.load(Ordering::Acquire) {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-        assert!(!restarted.maintenance.load(Ordering::Acquire));
+        restarted.wait_for_maintenance().await;
         assert_eq!(restarted.management.lock().unwrap()["state"], "complete");
         assert!(!staged.join("haas-ja-v1.0.weights").exists());
         assert!(!staged.join("silero-vad.weights").exists());
@@ -1540,12 +1528,15 @@ mod tests {
         action(restarted.clone(), json!({"action":"install-all"}))
             .await
             .unwrap();
-        for _ in 0..100 {
-            if restarted.management.lock().unwrap()["progressPercent"] == 25 {
-                break;
+        tokio::time::timeout(Duration::from_secs(15), async {
+            while restarted.maintenance.load(Ordering::Acquire)
+                && restarted.management.lock().unwrap()["progressPercent"].as_f64() != Some(25.0)
+            {
+                tokio::time::sleep(Duration::from_millis(20)).await;
             }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
+        })
+        .await
+        .expect("取消試験で進捗25%に到達しませんでした");
         assert_eq!(
             restarted.management.lock().unwrap()["progressPercent"],
             25.0
@@ -1553,30 +1544,15 @@ mod tests {
         action(restarted.clone(), json!({"action":"cancel"}))
             .await
             .unwrap();
-        for _ in 0..300 {
-            if !restarted.maintenance.load(Ordering::Acquire) {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-        assert!(!restarted.maintenance.load(Ordering::Acquire));
+        restarted.wait_for_maintenance().await;
         assert_eq!(restarted.management.lock().unwrap()["state"], "cancelled");
         assert_eq!(
             restarted.management_results.lock().unwrap()["auxiliary/silero-vad"]["state"],
             "cancelled"
         );
         assert!(!staged.join("silero-vad.weights").exists());
-        restarted.stop.cancel();
-        drop(app);
-        drop(restarted);
-        // Worker tasks briefly retain SQLite handles until they observe cancellation.
-        for _ in 0..100 {
-            if fs::remove_dir_all(&root).is_ok() {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        panic!("fixture cleanup did not finish");
+        restarted.close_fixture().await;
+        fs::remove_dir_all(root).unwrap();
     }
     #[test]
     fn management_distinguishes_runtime_model_media_and_restart_states() {

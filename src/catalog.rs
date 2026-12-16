@@ -261,6 +261,30 @@ fn runtime_program(
             .flatten()
     })
 }
+fn probe_timeout(args: &[String]) -> Duration {
+    // Whisper 初回点検では Python と推論ライブラリの読み込みも待つ。
+    match args.last().map(String::as_str) {
+        Some("--probe") => Duration::from_secs(60),
+        _ => Duration::from_secs(12),
+    }
+}
+
+#[test]
+fn only_whisper_probe_allows_cold_start() {
+    for args in [
+        vec!["--probe".into()],
+        vec!["worker.py".into(), "--probe".into()],
+    ] {
+        assert_eq!(probe_timeout(&args), Duration::from_secs(60));
+    }
+    for query in ["models", "devices"] {
+        assert_eq!(
+            probe_timeout(&[query.into(), "--json".into()]),
+            Duration::from_secs(12)
+        );
+    }
+}
+
 async fn probe_command(
     mut cmd: tokio::process::Command,
     program: &Path,
@@ -279,7 +303,7 @@ async fn probe_command(
     job.assign(&child)?;
     let stdout = child.stdout.take().context("probe stdout")?;
     let mut bytes = vec![];
-    let result = tokio::time::timeout(Duration::from_secs(12), async {
+    let result = tokio::time::timeout(probe_timeout(args), async {
         stdout
             .take(2 * 1024 * 1024 + 1)
             .read_to_end(&mut bytes)
@@ -293,9 +317,9 @@ async fn probe_command(
     .await;
     match result {
         Ok(v) => v,
-        Err(_) => {
+        Err(elapsed) => {
             let _ = child.kill().await;
-            bail!("モデル点検がタイムアウトしました")
+            Err(anyhow::Error::new(elapsed).context("モデル点検がタイムアウトしました"))
         }
     }
 }
@@ -391,10 +415,19 @@ pub async fn discover(tools: &Tools, job: &platform::Job) -> Value {
     let diar = available("nemotron-3-diarization", "diarization").is_some();
     let media = tools.ffmpeg.is_some() && tools.ffprobe.is_some();
     let mut engines = vec![];
+    let mut whisper_reason = "Whisper専用ワーカーを点検できません";
     let whisper = if let Some((exe, args)) = &tools.whisper {
         let mut args = args.clone();
         args.push("--probe".into());
-        tools.probe_json(exe, &args, job).await.unwrap_or(json!({}))
+        tools
+            .probe_json(exe, &args, job)
+            .await
+            .unwrap_or_else(|err| {
+                if err.is::<tokio::time::error::Elapsed>() {
+                    whisper_reason = "Whisper専用ワーカーの点検がタイムアウトしました";
+                }
+                json!({})
+            })
     } else {
         json!({})
     };
@@ -420,7 +453,7 @@ pub async fn discover(tools: &Tools, job: &platform::Job) -> Value {
     let reason = if !media {
         "FFmpeg/FFprobeがありません"
     } else if whisper_models.is_empty() {
-        "Whisper専用ワーカーを点検できません"
+        whisper_reason
     } else {
         ""
     };

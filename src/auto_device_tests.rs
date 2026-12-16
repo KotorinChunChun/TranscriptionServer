@@ -320,7 +320,6 @@ async fn auto_gpu_success_partial_failure_cpu_fallback_cancel_and_restart_busy()
             .load(std::sync::atomic::Ordering::Acquire)
     );
     server.await.unwrap();
-    drop(app);
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    app.close_fixture().await;
     std::fs::remove_dir_all(dir).unwrap();
 }

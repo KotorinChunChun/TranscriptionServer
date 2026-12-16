@@ -8,7 +8,7 @@ use crate::{
 use anyhow::{Result, bail};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::{fs, path::Path, sync::Arc};
+use std::{fs, path::Path};
 use tokio_util::sync::CancellationToken;
 
 fn fixture_install<'a>(
@@ -85,15 +85,6 @@ fn runtime(root: &Path, name: &str) -> Runtime {
         open: false,
     }
 }
-async fn close(app: Arc<App>) {
-    app.stop.cancel();
-    for _ in 0..100 {
-        if Arc::strong_count(&app) == 1 {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-    }
-}
 
 fn paused_install<'a>(
     app: &'a App,
@@ -147,18 +138,13 @@ async fn startup_prepares_tools_and_initial_models_without_manual_restart() {
             .is_err()
     );
     fs::write(background.runtime.home.join("continue"), "").unwrap();
-    for _ in 0..500 {
-        if !background.preparing() {
-            break;
-        };
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-    }
+    background.wait_for_maintenance().await;
     assert_eq!(
         background.runtime_setup.lock().unwrap()["state"],
         "complete"
     );
     assert_eq!(background.health()["processId"], early["processId"]);
-    close(background).await;
+    background.close_fixture().await;
     let app = App::initialize(runtime(&root, "ready"), installer, CancellationToken::new())
         .await
         .unwrap();
@@ -208,7 +194,7 @@ async fn startup_prepares_tools_and_initial_models_without_manual_restart() {
                 .unwrap();
         assert!(!calls.contains("pull") && !calls.contains("--download"));
     }
-    close(app).await;
+    app.close_fixture().await;
     let app = App::initialize(runtime(&root, "ready"), installer, CancellationToken::new())
         .await
         .unwrap();
@@ -232,7 +218,7 @@ async fn startup_prepares_tools_and_initial_models_without_manual_restart() {
         fs::read_to_string(app.runtime.home.join("model-installations.txt")).unwrap(),
         initial_calls
     );
-    close(app).await;
+    app.close_fixture().await;
 
     let failing = runtime(&root, "model-failure");
     fs::create_dir_all(&failing.home).unwrap();
@@ -243,7 +229,7 @@ async fn startup_prepares_tools_and_initial_models_without_manual_restart() {
     assert_eq!(app.runtime_setup.lock().unwrap()["state"], "incomplete");
     assert!(!app.runtime.home.join("initial-models.json").exists());
     fs::remove_file(app.runtime.home.join("fail-initial-model")).unwrap();
-    close(app).await;
+    app.close_fixture().await;
     let app = App::initialize(
         runtime(&root, "model-failure"),
         installer,
@@ -264,7 +250,7 @@ async fn startup_prepares_tools_and_initial_models_without_manual_restart() {
     );
     let receipt = app.runtime.home.join("initial-models.json");
     fs::write(&receipt, b"broken").unwrap();
-    close(app).await;
+    app.close_fixture().await;
     let failed = App::initialize(
         runtime(&root, "model-failure"),
         installer,
@@ -296,7 +282,7 @@ async fn startup_prepares_tools_and_initial_models_without_manual_restart() {
             .iter()
             .any(|r| r["id"] == "speech" && r["message"] == "fixture unavailable")
     );
-    close(app).await;
+    app.close_fixture().await;
 
     fs::remove_file(root.join("partial/fail-speech")).unwrap();
     let app = App::initialize(
@@ -311,7 +297,7 @@ async fn startup_prepares_tools_and_initial_models_without_manual_restart() {
         "whisper\nspeech\nnemo\nffmpeg\nspeech\n"
     );
     assert_eq!(app.runtime_setup.lock().unwrap()["state"], "complete");
-    close(app).await;
+    app.close_fixture().await;
 
     let mut external = runtime(&root, "external");
     fs::copy(root.join("fixture.exe"), root.join("broken.exe")).unwrap();
@@ -330,7 +316,7 @@ async fn startup_prepares_tools_and_initial_models_without_manual_restart() {
         fs::read(root.join("fixture.exe")).unwrap()
     );
     assert_eq!(app.runtime_setup.lock().unwrap()["state"], "incomplete");
-    close(app).await;
+    app.close_fixture().await;
 
     let mut disabled = runtime(&root, "disabled");
     disabled.config.auto_install_runtimes = false;
@@ -339,7 +325,7 @@ async fn startup_prepares_tools_and_initial_models_without_manual_restart() {
         .unwrap();
     assert_eq!(app.runtime_setup.lock().unwrap()["state"], "disabled");
     assert!(!app.runtime.home.join("installations.txt").exists());
-    close(app).await;
+    app.close_fixture().await;
 
     fs::create_dir_all(root.join("cancelled")).unwrap();
     fs::write(root.join("cancelled/cancel"), "").unwrap();
