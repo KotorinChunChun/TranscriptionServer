@@ -256,6 +256,66 @@ async fn drain_keeps_accepted_queue_running_rejects_new_work_and_can_cancel_or_s
     shutdown(app, dir, server).await;
 }
 #[tokio::test]
+async fn multipart_returns_the_result_when_shutdown_waits_for_accepted_work() {
+    let (app, dir, url, server) = fixture(false).await;
+    let client = reqwest::Client::new();
+    let form = reqwest::multipart::Form::new()
+        .text("model", "whisper/tiny")
+        .text("device", "cpu")
+        .text("diarize", "false")
+        .part(
+            "file",
+            reqwest::multipart::Part::bytes(b"multipart-drain".to_vec()).file_name("test.wav"),
+        );
+    let pending = tokio::spawn(
+        client
+            .post(format!("{url}/v1/audio/transcriptions"))
+            .header("X-Local-Token", &app.token)
+            .multipart(form)
+            .send(),
+    );
+    until(|| dir.join("multipart-drain.started").exists()).await;
+    let health = client
+        .get(format!("{url}/api/health"))
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(health["lifecycle"]["uploadsRemaining"], 0);
+    assert_eq!(health["lifecycle"]["jobsRemaining"], 1);
+    assert!(!pending.is_finished());
+
+    let drain = client
+        .post(format!("{url}/api/admin/drain"))
+        .header("X-Local-Token", &app.token)
+        .json(&json!({"action":"shutdown","confirm":"drain-server"}))
+        .send()
+        .await
+        .unwrap();
+    assert!(drain.status().is_success());
+    assert!(!app.stop.is_cancelled());
+    std::fs::write(dir.join("release"), "").unwrap();
+
+    let response = tokio::time::timeout(Duration::from_secs(15), pending)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let id = response.headers()["x-meeting-job-id"]
+        .to_str()
+        .unwrap()
+        .to_owned();
+    let output = response.json::<Value>().await.unwrap();
+    assert_eq!(output["text"], "multipart-drain/tiny/cpu");
+    assert_eq!(app.store.get(&id).unwrap()["status"], "complete");
+    until(|| app.stop.is_cancelled()).await;
+    shutdown(app, dir, server).await;
+}
+
+#[tokio::test]
 async fn ten_http_jobs_overlap_isolate_results_cancel_and_keep_realtime_range_limit() {
     let (app, dir, url, server) = fixture(false).await;
     let client = reqwest::Client::new();

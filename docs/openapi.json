@@ -388,6 +388,16 @@
               }
             }
           },
+          "408": {
+            "description": "multipart本文の受信が120秒間進まず、アップロードを中止した。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            }
+          },
           "409": {
             "description": "入力・認証・資源・実行エラー。503はRetry-Afterを確認。",
             "content": {

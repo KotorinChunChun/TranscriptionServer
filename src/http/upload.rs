@@ -2,7 +2,7 @@ use super::{ApiError, err, header, render};
 use crate::{app::App, store::active};
 use axum::{
     body::Body,
-    extract::{FromRequest, Multipart},
+    extract::{FromRequest, Multipart, multipart::MultipartError},
     http::{Request, StatusCode},
     response::{IntoResponse, Response},
 };
@@ -13,6 +13,7 @@ use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Duration};
 use tokio::io::AsyncWriteExt;
 
 const MAX_UPLOAD: u64 = 16 * 1024 * 1024 * 1024;
+const UPLOAD_IDLE_TIMEOUT: Duration = Duration::from_secs(120);
 
 struct UploadGuard {
     app: Arc<App>,
@@ -113,9 +114,9 @@ pub(super) async fn raw(
     let mut count = 0u64;
     let mut digest = Sha256::new();
     let mut stream = request.into_body().into_data_stream();
-    while let Some(data) = tokio::time::timeout(Duration::from_secs(120), stream.next())
+    while let Some(data) = tokio::time::timeout(UPLOAD_IDLE_TIMEOUT, stream.next())
         .await
-        .map_err(|_| err(StatusCode::REQUEST_TIMEOUT, "転送がタイムアウトしました。"))?
+        .map_err(|_| upload_timeout())?
     {
         let data = data.map_err(|_| err(StatusCode::BAD_REQUEST, "音声の転送が中断しました。"))?;
         count += data.len() as u64;
@@ -139,10 +140,31 @@ pub(super) async fn raw(
     let job = guard.enqueue(digest, count).await?;
     Ok((StatusCode::CREATED, axum::Json(json!({"job":job}))).into_response())
 }
-pub(super) async fn multipart(
+fn upload_timeout() -> ApiError {
+    err(StatusCode::REQUEST_TIMEOUT, "転送がタイムアウトしました。")
+}
+
+fn multipart_read_error(error: MultipartError, message: &str) -> ApiError {
+    let mut causes = std::iter::successors(
+        Some(&error as &(dyn std::error::Error + 'static)),
+        |cause| cause.source(),
+    );
+    if causes.any(|cause| cause.is::<tokio::time::error::Elapsed>()) {
+        upload_timeout()
+    } else {
+        err(StatusCode::BAD_REQUEST, message)
+    }
+}
+
+pub(super) async fn multipart(app: Arc<App>, request: Request<Body>) -> Result<Response, ApiError> {
+    multipart_with_timeout(app, request, UPLOAD_IDLE_TIMEOUT).await
+}
+
+async fn multipart_with_timeout(
     app: Arc<App>,
     request: Request<Body>,
-) -> std::result::Result<Response, ApiError> {
+    idle: Duration,
+) -> Result<Response, ApiError> {
     let length = upload_length(&request, MAX_UPLOAD + 16 * 1024 * 1024)?;
     if fs2::available_space(&app.store.dir)? < length + 128 * 1024 * 1024 {
         return Err(err(
@@ -171,6 +193,19 @@ pub(super) async fn multipart(
             app: app.clone(),
         }
     };
+    // Apply the deadline to each body read. Parsing a whole field can span
+    // many reads, especially on slow connections.
+    let request = request.map(|body| {
+        Body::from_stream(futures_util::stream::try_unfold(
+            body.into_data_stream(),
+            move |mut stream| async move {
+                let data = tokio::time::timeout(idle, stream.next())
+                    .await?
+                    .transpose()?;
+                Ok::<_, axum::BoxError>(data.map(|data| (data, stream)))
+            },
+        ))
+    });
     let mut form = Multipart::from_request(request, &())
         .await
         .map_err(|_| err(StatusCode::BAD_REQUEST, "multipartを指定してください。"))?;
@@ -182,7 +217,7 @@ pub(super) async fn multipart(
     while let Some(mut field) = form
         .next_field()
         .await
-        .map_err(|_| err(StatusCode::BAD_REQUEST, "multipart本文が不正です。"))?
+        .map_err(|error| multipart_read_error(error, "multipart本文が不正です。"))?
     {
         let key = field.name().unwrap_or("").to_string();
         if key == "file" {
@@ -194,7 +229,7 @@ pub(super) async fn multipart(
             while let Some(chunk) = field
                 .chunk()
                 .await
-                .map_err(|_| err(StatusCode::BAD_REQUEST, "音声転送に失敗しました。"))?
+                .map_err(|error| multipart_read_error(error, "音声転送に失敗しました。"))?
             {
                 total += chunk.len() as u64;
                 if total > MAX_UPLOAD {
@@ -233,7 +268,7 @@ pub(super) async fn multipart(
             while let Some(chunk) = field
                 .chunk()
                 .await
-                .map_err(|_| err(StatusCode::BAD_REQUEST, "入力項目が不正です。"))?
+                .map_err(|error| multipart_read_error(error, "入力項目が不正です。"))?
             {
                 if raw.len() + chunk.len() > 8192 {
                     return Err(err(StatusCode::PAYLOAD_TOO_LARGE, "入力項目が長すぎます。"));
@@ -351,10 +386,14 @@ pub(super) async fn multipart(
     let mut guard = UploadGuard::new(app.clone(), id.clone());
     tokio::fs::rename(&incoming.path, app.store.dir.join(&id).join("source.media")).await?;
     guard.enqueue(digest, total).await?;
+    drop(incoming);
     if stream {
         return Ok(crate::streaming::sse(app, &id)?);
     }
     loop {
+        // A graceful stop can complete while we wait. Return the saved result
+        // if the job finished before the stop signal.
+        let stopping = app.stop.is_cancelled();
         let job = app.store.get(&id)?;
         if !active(&job) {
             if job["status"] != "complete" {
@@ -382,11 +421,77 @@ pub(super) async fn multipart(
                 .insert("x-meeting-job-id", id.parse().unwrap());
             return Ok(response);
         }
+        if stopping {
+            return Err(err(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "サーバーを停止しています。",
+            ));
+        }
         tokio::select! {
-            _ = app.stop.cancelled() => {
-                return Err(err(StatusCode::SERVICE_UNAVAILABLE, "サーバーを停止しています。"))
-            }
+            _ = app.stop.cancelled() => (),
             _ = tokio::time::sleep(Duration::from_millis(200)) => (),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::Bytes;
+    use std::{convert::Infallible, sync::atomic::Ordering};
+
+    #[tokio::test]
+    async fn multipart_body_timeout_cleans_up_an_abandoned_transfer() {
+        let root = std::env::temp_dir().join(format!("tc-upload-idle-{}", uuid::Uuid::new_v4()));
+        let app = App::new(crate::config::Runtime {
+            config: crate::config::Config {
+                data_dir: root.join("data"),
+                ..Default::default()
+            },
+            root: root.clone(),
+            home: root.join("settings"),
+            installed: false,
+            process_record: None,
+            open: false,
+        })
+        .await
+        .unwrap();
+
+        let prefix = concat!(
+            "--fixture\r\n",
+            "Content-Disposition: form-data; name=\"file\"; filename=\"audio.wav\"\r\n",
+            "\r\n",
+            "synthetic audio bytes before an interrupted transfer",
+        );
+        let body = Body::from_stream(
+            futures_util::stream::iter([Ok::<_, Infallible>(Bytes::from_static(
+                prefix.as_bytes(),
+            ))])
+            .chain(futures_util::stream::pending()),
+        );
+        let request = Request::builder()
+            .header("content-type", "multipart/form-data; boundary=fixture")
+            .header("content-length", prefix.len() + 32)
+            .body(body)
+            .unwrap();
+        let result = tokio::time::timeout(
+            Duration::from_secs(5),
+            multipart_with_timeout(app.clone(), request, Duration::from_millis(100)),
+        )
+        .await
+        .unwrap();
+        assert_eq!(result.unwrap_err().0, StatusCode::REQUEST_TIMEOUT);
+        assert_eq!(app.incoming.load(Ordering::Acquire), 0);
+        assert!(app.store.list(None, None).unwrap().is_empty());
+        assert!(!app.store.dir.read_dir().unwrap().any(|entry| {
+            entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with("incoming-")
+        }));
+        app.stop.cancel();
+        app.supervisor.terminate().unwrap();
+        drop(app);
     }
 }
