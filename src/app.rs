@@ -262,11 +262,25 @@ impl App {
             "jobClassification":true,"jobPaging":true,"runtimeStatus":true,"mediaCleanup":true,
             "realtimeLane":true,"realtimeMaxSeconds":30,"whisperReuse":true,"bulkSegmentEdit":true,
             "engineSelection":true,"modelDiscovery":true,"openaiAudio":true,"asynchronousJobs":true});
+        let haas_model = engines
+            .as_array()
+            .and_then(|rows| {
+                rows.iter()
+                    .find(|e| e["id"] == "haas" && e["ready"] == true)
+            })
+            .and_then(|engine| engine["models"].as_array())
+            .and_then(|rows| catalog::default_model("haas", rows));
+        let model_id = haas_model
+            .and_then(|model| model["id"].as_str())
+            .unwrap_or(catalog::HAAS_V10);
+        let model_label = haas_model
+            .and_then(|model| model["label"].as_str())
+            .unwrap_or("Haas-ja-v1.0");
         let preparing = self.preparing();
         let mut result = json!({"ok":true,"ready":ready&&!preparing,"appId":"meeting-transcriber",
             "protocolVersion":3,"serverVersion":VERSION,"runtime":"rust",
-            "processId":std::process::id(),"engine":"speech.cpp","model":"Haas-ja-v1.0",
-            "modelId":"haas-ja-v1.0","version":"Rust core",
+            "processId":std::process::id(),"engine":"speech.cpp","model":model_label,
+            "modelId":model_id,"version":"Rust core",
             "speechAvailable":self.tools().speech.is_some(),
             "ffmpegAvailable":self.tools().ffmpeg.is_some(),
             "ffprobeAvailable":self.tools().ffprobe.is_some(),
@@ -348,7 +362,7 @@ impl App {
         }
         let models = e["models"].as_array().context("モデルがありません")?;
         let m = if model.is_empty() {
-            models.first()
+            catalog::default_model(engine, models)
         } else {
             models.iter().find(|m| m["id"] == model)
         }

@@ -31,7 +31,19 @@ pub fn selection(id: &str) -> Result<(&str, &str)> {
     };
     Ok((engine, model))
 }
-pub(crate) const RECOMMENDED_MODELS: [&str; 2] = ["haas/haas-ja-v1.0", "qwen/qwen3-asr-1.7b"];
+fn recommended_models(models: &Value) -> [&'static str; 2] {
+    let current_haas = models
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|model| model["id"] == "haas/haas-ja-v1.5" && model["runtimeReady"] == true);
+    let haas = if current_haas {
+        "haas/haas-ja-v1.5"
+    } else {
+        "haas/haas-ja-v1.0"
+    };
+    [haas, "qwen/qwen3-asr-1.7b"]
+}
 pub async fn refresh(app: &App) {
     *app.runtime_storage.lock().unwrap() = None;
     let scope = match platform::Job::new() {
@@ -233,6 +245,9 @@ pub async fn refresh(app: &App) {
                 }
                 "runtime_error" => {
                     "実行ファイルの点検に失敗しました。依存DLL・破損・実行権限を確認してください。"
+                }
+                "unsupported" if *model == catalog::HAAS_V15 => {
+                    "Haas-ja-v1.5対応のspeech.cppを指定し、サーバーを再起動してください。"
                 }
                 "unsupported" => "導入済みの実行環境がこのモデルに対応していません。",
                 "restart_required" => "反映にはサーバーの再起動が必要です。PCの再起動は不要です。",
@@ -514,8 +529,9 @@ pub async fn status(app: &App) -> Result<Value> {
         .ok()
         .map(|_| json!({"completed":true,"legacyRetained":true}));
     let runtime_storage = crate::runtime_storage::snapshot(app).await;
+    let recommended = recommended_models(&models);
     Ok(
-        json!({"version":crate::config::VERSION,"models":models,"runtimes":runtimes,"recommendedModels":RECOMMENDED_MODELS,
+        json!({"version":crate::config::VERSION,"models":models,"runtimes":runtimes,"recommendedModels":recommended,
         "restartRequired":restart_required,"restartBlocked":restart_blocked,"loaded":loaded,
         "operation":operation,"busy":app.maintenance.load(Ordering::Acquire),
         "modelResults":app.management_results.lock().unwrap().clone(),
@@ -538,9 +554,10 @@ fn bulk_targets(
 ) -> (Vec<String>, Vec<Value>) {
     let mut targets = vec![];
     let mut skipped = vec![];
+    let recommended = recommended_models(models);
     for model in models.as_array().into_iter().flatten() {
         let id = model["id"].as_str().unwrap_or("");
-        if action == "install-recommended" && !RECOMMENDED_MODELS.contains(&id) {
+        if action == "install-recommended" && !recommended.contains(&id) {
             continue;
         }
         let installed = model["modelInstalled"] == true || model["availability"] == "installed";
@@ -1297,6 +1314,7 @@ mod tests {
     fn recommendations_include_only_approved_accuracy_models_and_skip_installed() {
         use super::*;
         let models = json!([
+            {"id":"haas/haas-ja-v1.5","installable":true,"runtimeReady":true},
             {"id":"haas/haas-ja-v1.0","installable":true},
             {"id":"qwen/qwen3-asr-1.7b","installable":true},
             {"id":"whisper/large-v3","installable":true},
@@ -1304,7 +1322,11 @@ mod tests {
             {"id":"qwen/qwen3-asr-0.6b","installable":true}
         ]);
         let (targets, _) = bulk_targets(&models, &json!([]), &json!([]), "install-recommended");
-        assert_eq!(targets, RECOMMENDED_MODELS);
+        assert_eq!(targets, ["haas/haas-ja-v1.5", "qwen/qwen3-asr-1.7b"]);
+        let mut legacy = models.clone();
+        legacy[0]["runtimeReady"] = false.into();
+        let (targets, _) = bulk_targets(&legacy, &json!([]), &json!([]), "install-recommended");
+        assert_eq!(targets, ["haas/haas-ja-v1.0", "qwen/qwen3-asr-1.7b"]);
         let mut installed = models;
         installed[0]["modelInstalled"] = true.into();
         installed[0]["missingRuntimes"] = json!([]);
@@ -1591,6 +1613,7 @@ mod tests {
     fn fixed_models_only() {
         assert!(selection("whisper/tiny").is_ok());
         assert!(selection("haas/haas-ja-v1.0").is_ok());
+        assert!(selection("haas/haas-ja-v1.5").is_ok());
         for id in [
             "whisper/../../other",
             "auxiliary/https://evil/weights",

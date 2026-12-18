@@ -56,6 +56,14 @@
       "ram": "約2～4GiB（概算）",
       "vram": "約1.5～4GiB（概算）"
     },
+    "haas/haas-ja-v1.5": {
+      "time": "同条件の参考速度は未測定",
+      "quality": "日本語向け・TranscriptionServerでの共通音声による精度比較は未実施",
+      "bytes": 683840800,
+      "source": "https://huggingface.co/sakasegawa/Haas-ja-v1.5-GGUF/tree/49b03ef0ac04da29405bbab3d19248ffc8a51acf",
+      "ram": "未測定",
+      "vram": "未測定"
+    },
     "qwen/qwen3-asr-0.6b": {
       "time": "CPU実測 22.37秒（5分素材・処理時間の中央値）",
       "quality": "多言語・1.7Bより軽量な構成",

@@ -1,0 +1,20 @@
+{
+  "name": "haas-ja-v1.5",
+  "repository": "sakasegawa/Haas-ja-v1.5-GGUF",
+  "type": "q8_0",
+  "start": [],
+  "revision": "49b03ef0ac04da29405bbab3d19248ffc8a51acf",
+  "task": "recognition",
+  "languages": [
+    "ja"
+  ],
+  "voice_files": true,
+  "files": [
+    {
+      "type": "q8_0",
+      "file": "Haas-629M-ja-v1.5-Q8_0.gguf",
+      "size": 683840800,
+      "sha256": "33e969d6609e7f511b2bdadbbe32630ce86ec68f179c9d8ee51639d07aea294b"
+    }
+  ]
+}

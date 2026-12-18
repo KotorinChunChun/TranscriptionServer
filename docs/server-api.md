@@ -84,7 +84,9 @@ curl "$MEETING_BASE_URL/v1/models" \
 
 通常のクライアントは `data[].id` を文字起こしの `model` にそのまま渡します。
 モデルIDは `エンジンID/モデルID` で、別の実行エンジンに同じモデル名があっても区別できます。
-例えば `whisper/base`、`haas/haas-ja-v1.0`、`openai/gpt-transcribe` です。
+例えば `whisper/base`、`haas/haas-ja-v1.5`、`openai/gpt-transcribe` です。
+Haas v1.5 は対応する speech.cpp が必要です。明示的な `haas/haas-ja-v1.0` は引き続き v1.0 を指定します。
+通常アップロードで Haas のモデルを省略すると、導入済みの v1.5 がある場合に優先します。
 実際に選べるIDは、必ずそのサーバーの一覧で確認してください。
 
 `x_meeting` はOpenAIの標準項目ではなく、本プログラムの拡張です。

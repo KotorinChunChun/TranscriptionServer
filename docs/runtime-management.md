@@ -12,6 +12,14 @@ Web画面は管理専用です。サーバー更新の確認・適用とGitHub�
 
 4種を新規導入する参考容量は788,060,917バイト（0.788GB）、取得量は287,143,787バイト（273.8MiB）です。これは固定パッケージの参考値で、既存の外部環境・旧同梱環境の実使用量ではありません。モデル本体・GPUドライバー・追加CUDA/cuDNNは別です。
 
+## Haas-ja-v1.5
+
+Haas-ja-v1.5 を使う場合は [Haas v1.5 対応の speech.cpp](https://github.com/nyosegawa/speech.cpp/blob/6fe2137264575bbdb18deff5b98dc69f444493b0/docs/models/haas.md) を用意し、サーバーの起動時に `--speech <speech.exeの絶対パス>` を指定します。自動導入の speech.cpp 0.10.1 は Haas-ja-v1.0 に対応します。
+
+使用するCLIで `speech models --json` を実行し、モデル名 `haas-ja-v1.5` があることを確認してください。上記コミットからビルドする場合は、[固定カタログ項目](../manifests/speech-haas-v1.5.json) を upstream の `tools/catalog/catalog.json` の `models` に加え、`speech-cli` ターゲットをビルドします。
+
+起動後、管理画面の Haas-ja-v1.5 の「導入」で [v1.5 由来の GGUF](https://huggingface.co/sakasegawa/Haas-ja-v1.5-GGUF/tree/49b03ef0ac04da29405bbab3d19248ffc8a51acf) を取得します。v1.0 の重みは別のモデルとして保持します。連携アプリで切り替える場合は、モデルIDに `haas/haas-ja-v1.5` を設定します。
+
 ## 管理画面
 
 モデルは用途別の一覧表で表示します。「モデル」「保存容量」の表見出しで昇順/降順を切り替えます。簡易表示はモデル名・保存容量・RAM/VRAM最大概算・参考速度/フィラー・操作を表示し、狭い画面では容量類をモデル名の下へまとめます。状態列は設けず、導入/削除の活性状態と背景色で区別します。詳細表示は用途解説・計算時間・精度・RAM/VRAMの範囲と根拠・資料なども表示し、簡易用の略式容量は重ねて表示しません。

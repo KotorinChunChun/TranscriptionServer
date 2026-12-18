@@ -57,7 +57,11 @@ pub const NATIVE: [NativeEngine; 5] = [
         "Nemotron一体型",
         crate::integrated::MODELS,
     ),
-    ("haas", "Haas", &[("haas-ja-v1.0", "Haas-ja-v1.0")]),
+    (
+        "haas",
+        "Haas",
+        &[(HAAS_V10, "Haas-ja-v1.0"), (HAAS_V15, "Haas-ja-v1.5")],
+    ),
     (
         "qwen",
         "Qwen3-ASR",
@@ -261,6 +265,32 @@ fn runtime_program(
             .flatten()
     })
 }
+pub(crate) const HAAS_V10: &str = "haas-ja-v1.0";
+pub(crate) const HAAS_V15: &str = "haas-ja-v1.5";
+
+pub(crate) fn default_model<'a>(engine: &str, models: &'a [Value]) -> Option<&'a Value> {
+    if engine == "haas"
+        && let Some(current) = models
+            .iter()
+            .find(|m| m["id"] == HAAS_V15 && m["availability"] == "installed")
+    {
+        return Some(current);
+    }
+    models.first()
+}
+
+#[test]
+fn haas_default_prefers_installed_v15_and_keeps_uninstalled_v15_from_taking_priority() {
+    let mut models = [
+        json!({"id":HAAS_V10,"availability":"installed"}),
+        json!({"id":HAAS_V15,"availability":"download_on_first_use"}),
+    ];
+    assert_eq!(default_model("haas", &models).unwrap()["id"], HAAS_V10);
+    models[1]["availability"] = "installed".into();
+    assert_eq!(default_model("haas", &models).unwrap()["id"], HAAS_V15);
+    assert_eq!(default_model("other", &models).unwrap()["id"], HAAS_V10);
+}
+
 pub(crate) const WHISPER_PROBE_TIMEOUT_REASON: &str =
     "Whisper専用ワーカーの点検がタイムアウトしました（60秒）。";
 

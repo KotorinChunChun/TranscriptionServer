@@ -138,7 +138,7 @@ mod tests {
             }
             ids.push(id.as_str());
         }
-        assert_eq!(ids.len(), 15);
+        assert_eq!(ids.len(), 16);
         for (engine, _, models) in crate::catalog::NATIVE {
             for (id, _) in models {
                 assert!(ids.contains(&format!("{engine}/{id}").as_str()));
@@ -182,6 +182,7 @@ mod tests {
         assert_eq!(nemo["referenceSpeed"]["loadIncludedInProcessing"], true);
         assert!(nemo["referenceSpeed"]["loadReadySeconds"].is_null());
         for id in [
+            "haas/haas-ja-v1.5",
             "auxiliary/silero-vad",
             "nemotron-transcribe/nemotron-3.5-transcribe",
         ] {
