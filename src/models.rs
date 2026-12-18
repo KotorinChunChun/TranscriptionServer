@@ -68,7 +68,7 @@ pub async fn refresh(app: &App) {
         if pending.contains(runtime) || pending.contains("ffmpeg") {
             engine["ready"] = false.into();
             engine["reason"] = "実行環境の反映にはサーバーの再起動が必要です。".into();
-        } else if health["ffmpeg"] != true {
+        } else if health["ffmpeg"] != true && engine["probeTimedOut"] != true {
             engine["ready"] = false.into();
             engine["reason"] =
                 "FFmpeg/FFprobeの起動点検に失敗しました。管理画面で状態を確認してください。".into();

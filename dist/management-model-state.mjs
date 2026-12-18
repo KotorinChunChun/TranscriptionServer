@@ -56,7 +56,9 @@ export function runtimeStoragePresentation(storage = {}) {
 }
 export function runtimePresentation(runtime, storage, setup = {}) {
   const failure = setup.results?.find(row => row.id === runtime.id && row.state === 'error');
-  const error = runtime.healthy !== true ? failure?.message || runtime.statusMessage || '' : '';
+  const error = runtime.healthy !== true
+    ? (runtime.probeTimedOut ? runtime.statusMessage : failure?.message || runtime.statusMessage) || ''
+    : '';
   const size = !storage ? '未集計' : storage.capacityComplete
     ? runtimeGB(storage.measuredBytes) : `${storage.external ? '外部配置・' : ''}一部未集計${storage.measuredBytes > 0 ? `（集計済み ${runtimeGB(storage.measuredBytes)}）` : ''}`;
   return {state: runtimeStates[runtime.state] || '状態未確認', error, size};

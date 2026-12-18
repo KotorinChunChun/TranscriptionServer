@@ -12,6 +12,10 @@ class ConcurrentFixture {
     static int Main(string[] a){
         if(a.Length>0&&a[0]=="-version"){Console.WriteLine("ffmpeg/ffprobe version fixture");return 0;}
         if(a.Length>0&&a[0]=="--probe"){
+            if(File.Exists(Path.Combine(root,"stall-whisper-probe"))){
+                File.AppendAllText(Path.Combine(root,"stalled-whisper-probes"),System.Diagnostics.Process.GetCurrentProcess().Id+Environment.NewLine);
+                Thread.Sleep(Timeout.Infinite);
+            }
             Emit(new {models=new[]{"tiny","base"},gpu=true,gpuComputeType="float32",availability=new {tiny="installed",@base="installed"}});return 0;
         }
         if(a.Length>0&&a[0]=="-v"){

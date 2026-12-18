@@ -195,6 +195,16 @@ pub async fn refresh_health(app: &App, engines: &Value, native: &Value) {
 pub fn inventory(app: &App) -> Value {
     let health = app.runtime_health.lock().unwrap().clone();
     let pending = app.runtime_pending_restart.lock().unwrap().clone();
+    let whisper_probe_timed_out = app
+        .engines
+        .lock()
+        .unwrap()
+        .as_array()
+        .is_some_and(|engines| {
+            engines
+                .iter()
+                .any(|engine| engine["id"] == "whisper" && engine["probeTimedOut"] == true)
+        });
     let rows = PACKAGES.iter().map(|p| {
         let present = detected(app, p.id);
         let ready = present && health[p.id] == true;
@@ -214,7 +224,10 @@ pub fn inventory(app: &App) -> Value {
         } else {
             "missing"
         };
-        let message = if broken && !owned {
+        let probe_timed_out = p.id == "whisper" && broken && !restart && whisper_probe_timed_out;
+        let message = if probe_timed_out {
+            crate::catalog::WHISPER_PROBE_TIMEOUT_REASON
+        } else if broken && !owned {
             "設定された外部実行環境の点検に失敗しました。外部配置は自動修復しません。パスと依存ライブラリを確認してください。"
         } else if broken {
             "実行環境を修復できます。旧配置は退避し、モデルと録音は保持します。"
@@ -224,7 +237,7 @@ pub fn inventory(app: &App) -> Value {
         json!({"id":p.id,"label":p.label,"version":p.version,"state":state,
             "detected":present,"healthy":ready&&!restart,"repairable":broken&&owned&&!restart,
             "installable":cfg!(windows)&&!ready&&!restart&&owned,"restartRequired":restart,
-            "statusMessage":message,"maxDownloadBytes":p.max_download,"sourceUrl":p.url})
+            "statusMessage":message,"probeTimedOut":probe_timed_out,"maxDownloadBytes":p.max_download,"sourceUrl":p.url})
     });
     json!(rows.collect::<Vec<_>>())
 }

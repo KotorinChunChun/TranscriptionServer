@@ -233,7 +233,9 @@ function renderRuntimes(value) {
     tr.append(name, state, make('td', view.size));
     rows.append(tr);
   }
-  if (!runtimeRendered && value.runtimeSetup?.state === 'incomplete') $('runtimeSection').open = true;
+  if (!runtimeRendered && (value.runtimeSetup?.state === 'incomplete' || runtimes.some(row => row.probeTimedOut))) {
+    $('runtimeSection').open = true;
+  }
   runtimeRendered = true;
 }
 

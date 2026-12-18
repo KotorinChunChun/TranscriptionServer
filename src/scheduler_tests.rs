@@ -12,8 +12,18 @@ async fn until(mut condition: impl FnMut() -> bool) {
     .expect("isolated scheduler condition timed out");
 }
 async fn fixture(installed: bool) -> (Arc<App>, PathBuf, String, tokio::task::JoinHandle<()>) {
+    fixture_with_probe(installed, false).await
+}
+
+async fn fixture_with_probe(
+    installed: bool,
+    stall_probe: bool,
+) -> (Arc<App>, PathBuf, String, tokio::task::JoinHandle<()>) {
     let dir = std::env::temp_dir().join(format!("tc-concurrent-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
+    if stall_probe {
+        std::fs::write(dir.join("stall-whisper-probe"), "").unwrap();
+    }
     let exe = dir.join("fixture.exe");
     let csc = PathBuf::from(std::env::var_os("WINDIR").unwrap())
         .join("Microsoft.NET/Framework64/v4.0.30319/csc.exe");
@@ -40,6 +50,12 @@ async fn fixture(installed: bool) -> (Arc<App>, PathBuf, String, tokio::task::Jo
             host: "127.0.0.1".into(),
             port,
             lan: false,
+            instance_id: if stall_probe {
+                "whisper-timeout"
+            } else {
+                "shared"
+            }
+            .into(),
             data_dir: dir.join("data"),
             whisper_worker: Some(exe.clone()),
             ffmpeg: Some(exe.clone()),
@@ -107,6 +123,125 @@ async fn shutdown(app: Arc<App>, dir: PathBuf, server: tokio::task::JoinHandle<(
     // This directory was created by fixture() and contains no real models/data.
     std::fs::remove_dir_all(dir).unwrap();
 }
+#[tokio::test]
+#[ignore = "Whisper起動点検の実時間60秒を使う結合試験"]
+async fn whisper_probe_timeout_stops_worker_and_recovers_transcription_after_refresh() {
+    let start = std::time::Instant::now();
+    let (app, dir, url, server) =
+        tokio::time::timeout(Duration::from_secs(90), fixture_with_probe(false, true))
+            .await
+            .expect("時間切れになった点検がサーバーの起動を妨げています");
+    assert!(
+        start.elapsed() >= Duration::from_secs(60),
+        "60秒より前に起動点検が終了しました"
+    );
+    let probes = std::fs::read_to_string(dir.join("stalled-whisper-probes")).unwrap();
+    let probe_pid: u32 = probes.trim().parse().expect("起動点検は1回だけ行います");
+    assert!(
+        crate::platform::identity(probe_pid).unwrap().is_none(),
+        "時間切れになった点検プロセス {probe_pid} が残っています"
+    );
+
+    let client = reqwest::Client::new();
+    let management = format!("{url}/api/management");
+    let status: Value = client
+        .get(&management)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let whisper = status["runtimes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == "whisper")
+        .unwrap();
+    assert_eq!(whisper["state"], "runtime_error");
+    assert_eq!(whisper["probeTimedOut"], true);
+    assert_eq!(
+        whisper["statusMessage"],
+        crate::catalog::WHISPER_PROBE_TIMEOUT_REASON
+    );
+    let rejected = client
+        .post(format!(
+            "{url}/api/jobs?engine=whisper&model=base&device=cpu&diarize=false"
+        ))
+        .header("X-Local-Token", &app.token)
+        .body("unavailable")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(rejected.status(), reqwest::StatusCode::SERVICE_UNAVAILABLE);
+    assert!(
+        rejected
+            .text()
+            .await
+            .unwrap()
+            .contains(crate::catalog::WHISPER_PROBE_TIMEOUT_REASON)
+    );
+
+    std::fs::remove_file(dir.join("stall-whisper-probe")).unwrap();
+    std::fs::write(dir.join("release"), "").unwrap();
+    let refresh: Value = client
+        .post(&management)
+        .header("X-Local-Token", &app.token)
+        .json(&json!({"action":"refresh"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(refresh["accepted"], true);
+    app.wait_for_maintenance().await;
+    let status: Value = client
+        .get(&management)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(status["operation"]["state"], "complete");
+    let whisper = status["runtimes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == "whisper")
+        .unwrap();
+    assert_eq!(whisper["healthy"], true);
+    assert_eq!(whisper["probeTimedOut"], false);
+    assert_eq!(whisper["statusMessage"], "");
+
+    let id = submit(
+        &client,
+        &url,
+        &app,
+        "probe-recovered",
+        "file",
+        "base",
+        "cpu",
+    )
+    .await;
+    until(|| app.store.get(&id).unwrap()["status"] == "complete").await;
+    let result: Value = client
+        .get(format!("{url}/api/jobs/{id}/segments"))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(result["segments"][0]["text"], "probe-recovered/base/cpu");
+    shutdown(app, dir, server).await;
+}
+
 #[tokio::test]
 async fn unknown_gpu_capacity_falls_back_only_auto_and_cpu_still_respects_ram() {
     let (app, dir, url, server) = fixture(false).await;

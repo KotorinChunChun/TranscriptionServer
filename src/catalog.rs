@@ -261,6 +261,9 @@ fn runtime_program(
             .flatten()
     })
 }
+pub(crate) const WHISPER_PROBE_TIMEOUT_REASON: &str =
+    "Whisper専用ワーカーの点検がタイムアウトしました（60秒）。";
+
 fn probe_timeout(args: &[String]) -> Duration {
     // Whisper 初回点検では Python と推論ライブラリの読み込みも待つ。
     match args.last().map(String::as_str) {
@@ -415,7 +418,7 @@ pub async fn discover(tools: &Tools, job: &platform::Job) -> Value {
     let diar = available("nemotron-3-diarization", "diarization").is_some();
     let media = tools.ffmpeg.is_some() && tools.ffprobe.is_some();
     let mut engines = vec![];
-    let mut whisper_reason = "Whisper専用ワーカーを点検できません";
+    let mut whisper_probe_timed_out = false;
     let whisper = if let Some((exe, args)) = &tools.whisper {
         let mut args = args.clone();
         args.push("--probe".into());
@@ -423,9 +426,7 @@ pub async fn discover(tools: &Tools, job: &platform::Job) -> Value {
             .probe_json(exe, &args, job)
             .await
             .unwrap_or_else(|err| {
-                if err.is::<tokio::time::error::Elapsed>() {
-                    whisper_reason = "Whisper専用ワーカーの点検がタイムアウトしました";
-                }
+                whisper_probe_timed_out = err.is::<tokio::time::error::Elapsed>();
                 json!({})
             })
     } else {
@@ -450,16 +451,18 @@ pub async fn discover(tools: &Tools, job: &platform::Job) -> Value {
             )
         })
         .collect::<Vec<_>>();
-    let reason = if !media {
+    let reason = if whisper_probe_timed_out {
+        WHISPER_PROBE_TIMEOUT_REASON
+    } else if !media {
         "FFmpeg/FFprobeがありません"
     } else if whisper_models.is_empty() {
-        whisper_reason
+        "Whisper専用ワーカーを点検できません"
     } else {
         ""
     };
     engines.push(json!({"id":"whisper","label":"Whisper",
         "requestOptions":whisper["requestOptions"],
-        "ready":media&&!whisper_models.is_empty(),"reason":reason,
+        "ready":media&&!whisper_models.is_empty(),"reason":reason,"probeTimedOut":whisper_probe_timed_out,
         "runtime":"faster-whisper worker","gpuComputeType":whisper["gpuComputeType"],
         "gpuNote":whisper["gpuNote"],"diarization":diar,
         "processingMethods":methods(whisper["gpu"]==true,false),

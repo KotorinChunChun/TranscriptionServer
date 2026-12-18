@@ -150,7 +150,6 @@ impl App {
         let store = Store::open(&runtime.config.data_dir)?;
         let supervisor = platform::Job::new()?;
         let tools = Tools::resolve(&runtime);
-        let engines = catalog::discover(&tools, &supervisor).await;
         let (tx0, rx0) = mpsc::channel(256);
         let (tx1, rx1) = mpsc::channel(256);
         let scheduler = crate::scheduler::State::new(runtime.config.execution.clone()).await?;
@@ -159,7 +158,7 @@ impl App {
             store,
             tools_snapshot: RwLock::new(tools),
             policy,
-            engines: Mutex::new(engines),
+            engines: Mutex::new(json!([])),
             management: Mutex::new(json!({"state":"idle","message":""})),
             management_results: Mutex::new(json!({})),
             model_inventory: Mutex::new(json!([])),

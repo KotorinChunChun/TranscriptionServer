@@ -15,6 +15,14 @@ test('runtime storage distinguishes measured totals, partial external storage an
   assert.equal(runtimePresentation({...runtime,healthy:true,state:'detected'},{measuredBytes:92443661,capacityComplete:true},{results:[{id:'speech',state:'error',message:'過去の失敗'}]}).error,'');
 });
 
+test('Whisper probe timeout is visible even after an older setup failure and clears on recovery',()=>{
+  const reason='Whisper専用ワーカーの点検がタイムアウトしました（60秒）。';
+  const runtime={id:'whisper',state:'runtime_error',healthy:false,probeTimedOut:true,statusMessage:reason};
+  const setup={results:[{id:'whisper',state:'error',message:'過去の準備エラー'}]};
+  assert.equal(runtimePresentation(runtime, undefined, setup).error, reason);
+  assert.equal(runtimePresentation({...runtime,state:'detected',healthy:true,probeTimedOut:false}, undefined, setup).error, '');
+});
+
 test('missing runtime offers only fixed installable dependencies, while unsupported models do not imply missing runtime',()=>{
   const runtimes=[{id:'speech',installable:true},{id:'ffmpeg',installable:false}];
   const missing=modelPresentation({managementState:'missing_runtime',missingRuntimes:['speech','ffmpeg','whisper']},runtimes);
