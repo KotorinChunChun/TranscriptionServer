@@ -32,14 +32,14 @@ v0.1.12は起動時準備も実行中の再導入/修復も同じプロセスに
 
 | 対象 | 固定版 | 取得上限 | 導入内容 |
 | --- | --- | --- | --- |
-| Whisper専用環境 | faster-whisper 1.2.1 / CPython 3.14.10 x64 | 130MiB（実取得119.6MiB） | 専用埋込Python・固定24 wheels・アプリ内C++依存DLL・ライセンス |
+| Whisper専用環境 | faster-whisper 1.2.1 / CPython 3.14.11 x64 | 130MiB（実取得119.7MiB） | 専用埋込Python・固定24 wheels（filelock 4.3.0を含む）・アプリ内C++依存DLL・ライセンス |
 | speech.cpp | 0.10.1 | 50MiB | 旧ネイティブASRとVAD/話者分離のCLI・DLL・同梱資料 |
 | NeMo-Speech.cpp | 0.3.0 | 30MiB | Nemotron 3.5 ASR用のCLI・CPU/Vulkan DLL・model-index・ライセンス |
 | FFmpeg / FFprobe | Gyan Essentials 8.1.2 | 160MiB | 音声・動画変換/点検CLI・同梱資料 |
 
 実行環境は最大約1.3GBの展開用空きを確認してから取得を開始します（モデルの空き容量は別途必要です）。HTTPS固定URLと組込みSHA256、ZIPの容量/パス/重複/リンク、実行ファイルの起動と版を検証し、すべて通過してから完成品へ切り替えます。進捗・中止・失敗理由を管理画面に表示します。実行環境単体の導入APIにモデル重みは含めませんが、モデル一覧の「導入」は続けて必要な重みも取得します。GPUドライバー、CUDA/cuDNNは取得しません。Pythonを取得するのはWhisper専用環境だけで、PCのPythonやPATHは変更しません。
 
-保存先は設定ディレクトリーの`runtimes/<部品>-<版>-<hash先頭>`です。既定は`%LOCALAPPDATA%\TranscriptionServer\runtimes`。ユーザーPATH、System32、既存のプログラムフォルダーは変更しません。ZIP内のライセンス等も保持します。中止・失敗した所有一時フォルダーは破棄し、既存完成品は上書きしません。
+保存先は設定ディレクトリーの`runtimes/<部品>-<版>-<hash先頭>`です。既定は`%LOCALAPPDATA%\TranscriptionServer\runtimes`。ユーザーPATH、System32、既存のプログラムフォルダーは変更しません。ZIP内のライセンス等も保持します。中止・失敗した所有一時フォルダーは破棄し、既存完成品は上書きしません。 管理対象のWhisperを更新する場合は新しい版を別の配置先に導入し、従来のモデルキャッシュ（設定ディレクトリーの`models/whisper`）を引き続き使用します。
 
 ## 反映と表示
 

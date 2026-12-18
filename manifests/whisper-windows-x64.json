@@ -1,15 +1,15 @@
 {
   "schemaVersion": 1,
   "id": "whisper",
-  "version": "faster-whisper-1.2.1-py314",
+  "version": "faster-whisper-1.2.1-py314.11",
   "files": [
     {
       "name": "CPython embedded",
-      "version": "3.14.10",
-      "filename": "python-3.14.10-embed-amd64.zip",
-      "url": "https://www.python.org/ftp/python/3.14.10/python-3.14.10-embed-amd64.zip",
-      "sha256": "90905e64a840557d8c1bc4f5b74db3d7ee85e3ffb217611cac1c7813acea4159",
-      "size": 12619664,
+      "version": "3.14.11",
+      "filename": "python-3.14.11-embed-amd64.zip",
+      "url": "https://www.python.org/ftp/python/3.14.11/python-3.14.11-embed-amd64.zip",
+      "sha256": "52b9775fe08eb7344068fb2ea161482cd78fdccbbe921603271cd60aaaec5964",
+      "size": 12663205,
       "kind": "python"
     },
     {
@@ -68,11 +68,11 @@
     },
     {
       "name": "filelock",
-      "version": "4.2.10",
-      "filename": "filelock-4.2.10-py3-none-any.whl",
-      "url": "https://files.pythonhosted.org/packages/ef/90/5d0096a325aa0f83ba7a3968bfb485b67e32c947bdf9cd0fcb4b485be718/filelock-4.2.10-py3-none-any.whl",
-      "sha256": "9479aaeb4db20b5a53e3da28493edd24720b66b8a0b84030aa56ccdf243d6857",
-      "size": 218040,
+      "version": "4.3.0",
+      "filename": "filelock-4.3.0-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/68/66/870b527908a06c7ec0e91239bd2c4d0bb22921efd4f915428b4e47d461a6/filelock-4.3.0-py3-none-any.whl",
+      "sha256": "f933f39f7e01249a4a49b9abab30edc6d4b874624c3de5dd0b0d137aa8adb979",
+      "size": 244553,
       "kind": "wheel"
     },
     {

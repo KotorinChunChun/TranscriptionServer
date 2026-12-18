@@ -147,8 +147,8 @@ def main():
         os.environ['HF_HOME']=str(Path(MODEL_DIR)/'hub-home')
         os.environ['HUGGINGFACE_HUB_CACHE']=MODEL_DIR
     if args.runtime_check:
-        import faster_whisper,ctranslate2,av,tokenizers,onnxruntime,numpy
-        names=('faster-whisper','ctranslate2','av','tokenizers','onnxruntime','numpy')
+        import faster_whisper,ctranslate2,av,tokenizers,onnxruntime,numpy,filelock
+        names=('faster-whisper','ctranslate2','av','tokenizers','onnxruntime','numpy','filelock')
         emit({'ok':True,'python':sys.version.split()[0],'versions':{name:importlib.metadata.version(name) for name in names}});return 0
     if args.probe:emit(probe());return 0
     if args.download:

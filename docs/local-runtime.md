@@ -24,7 +24,7 @@ RustツールチェーンとWindows C++ビルド環境を用意する。cargo te
 
 Whisperの開発だけにPython 3.12の専用環境とrequirements-whisper.txtを使う。debug版はリポジトリの専用環境を検出できる。release版でソースワーカーを使う場合は--whisper-workerと--whisper-pythonを明示する。PythonのHTTP/DB/更新サーバーはない。
 
-ビルドは専用Pythonへrequirements-build.txtを導入し、python scripts/build-release.py --iscc <ISCC.exe>で行う。Rust本体、PyInstallerによるWhisper専用ワーカー、Inno Setup、ソースZIP/ハッシュを生成する。ソースをコミットしてから実行する。
+ビルドは専用のPython 3.12仮想環境で行う。最初に `python -m pip install pip==26.2` でpipを更新し、`python -m pip install -r requirements-build.txt` で固定のビルド依存を導入する。ソースをコミットしてから `python scripts/build-release.py --iscc <ISCC.exe>` を実行し、Rust本体、Inno Setup、ソースZIPとハッシュを生成する。
 
 scripts/check-rust-runtime.pyは専用フォルダーと明示した合成音声を使う開発受入で、Rustの認識・再利用・中止・編集・Range・multipartを実HTTPで確認する。これは製品のPython依存ではなく検証ツールである。旧Python版の実装/試験はGit履歴に保存されている。
 

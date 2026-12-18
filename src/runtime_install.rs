@@ -30,9 +30,9 @@ pub const PACKAGES: [Package; 4] = [
     Package {
         id: "whisper",
         label: "Whisper専用実行環境",
-        version: "faster-whisper-1.2.1-py314",
-        url: "https://www.python.org/downloads/release/python-31410/",
-        sha256: "bdfeedeea0cb44ba4a008ca685583fdd7922282872975911c12e4830c3aae536",
+        version: "faster-whisper-1.2.1-py314.11",
+        url: "https://www.python.org/downloads/release/python-31411/",
+        sha256: "e7c1c14b4ead252ad8e27d79cb5482f3d1c1d6e76b789fc6ed7694cdda486a0e",
         max_download: 130 * MIB,
         programs: &[("python", "--version")],
     },
@@ -613,6 +613,8 @@ pub async fn install(app: &App, id: &str, parent_cancel: &CancellationToken) -> 
 
 #[derive(serde::Deserialize)]
 struct WhisperFile {
+    name: String,
+    version: String,
     filename: String,
     url: String,
     sha256: String,
@@ -704,6 +706,16 @@ async fn install_whisper(
     cancel: &CancellationToken,
 ) -> Result<()> {
     let manifest = whisper_manifest()?;
+    let python_release = manifest
+        .files
+        .iter()
+        .find(|file| file.kind == "python")
+        .context("WhisperのCPython配布情報がありません")?;
+    let filelock = manifest
+        .files
+        .iter()
+        .find(|file| file.kind == "wheel" && file.name == "filelock")
+        .context("Whisperのfilelock配布情報がありません")?;
     let total: u64 = manifest.files.iter().map(|f| f.size).sum();
     if total > package("whisper")?.max_download {
         bail!("Whisper取得容量が上限を超えています")
@@ -787,7 +799,7 @@ async fn install_whisper(
     fs::write(unpack.join("whisper_worker.py"), worker)?;
     progress(app, "probe", total, total);
     let python = unpack.join("python.exe");
-    probe(&python, "--version", "3.14.10").await?;
+    probe(&python, "--version", &python_release.version).await?;
     let scope = platform::Job::new()?;
     let mut command = platform::command(&python);
     command
@@ -808,7 +820,10 @@ async fn install_whisper(
         bail!("Whisperの依存ライブラリーを起動できません。専用領域の導入を再試行してください。")
     }
     let checked: Value = serde_json::from_slice(&output.stdout)?;
-    if checked["ok"] != true {
+    if checked["ok"] != true
+        || checked["python"].as_str() != Some(python_release.version.as_str())
+        || checked["versions"]["filelock"].as_str() != Some(filelock.version.as_str())
+    {
         bail!("Whisperの固定依存点検に失敗しました")
     }
     config::write_json(
@@ -949,11 +964,20 @@ mod tests {
         let manifest = whisper_manifest().unwrap();
         assert_eq!(
             manifest.files.iter().map(|f| f.size).sum::<u64>(),
-            125_450_083
+            125_520_137
         );
         assert_eq!(
             manifest.files.iter().filter(|f| f.kind == "python").count(),
             1
+        );
+        assert!(manifest.files.iter().any(|f| {
+            f.kind == "python" && f.name == "CPython embedded" && f.version == "3.14.11"
+        }));
+        assert!(
+            manifest
+                .files
+                .iter()
+                .any(|f| { f.kind == "wheel" && f.name == "filelock" && f.version == "4.3.0" })
         );
         assert_eq!(manifest.files.iter().filter(|f| f.kind == "crt").count(), 1);
         assert_eq!(

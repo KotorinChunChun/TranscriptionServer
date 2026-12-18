@@ -1,4 +1,5 @@
 # Windows x64 / Python 3.12 release tooling
+pip==26.2
 pyinstaller==6.22.3
 pyinstaller-hooks-contrib==2026.10
 altgraph==0.17.5
