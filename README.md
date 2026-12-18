@@ -35,6 +35,8 @@ cargo run -- --local --host 127.0.0.1 --port 8769
 - [API互換範囲・SSE・WebSocket](docs/api-compatibility.md)
 - [OpenAPI仕様](docs/openapi.json)
 - [APIの利用方法](docs/server-api.md)
+- [モデル情報API](docs/model-information.md)
+- [ブラウザー内推論の検討資料](docs/browser-model-feasibility.md)
 - [運用とジョブ管理](docs/operations.md)
 - [実行環境とモデル](docs/runtime-management.md)
 - [LANとBearer認証](docs/server-runtime.md)

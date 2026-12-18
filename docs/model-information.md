@@ -2,6 +2,8 @@
 
 本APIが返す利用可否・導入状態・参考速度はサーバー側の情報です。ブラウザー内での推論への対応を示すものではありません。
 
+ブラウザーで音声を処理する場合は、[モデル別の実行例と制約](browser-model-feasibility.md)を参照してください。
+
 `GET /api/health` の `capabilities.modelInformation=true` と `modelInformationUrl=/api/models` で対応を確認する。未対応の旧版ではこのURLを前提にしない。
 
 `GET /api/models` は管理対象のローカルモデルをすべて返す読み取り専用API。未導入・未対応・ポリシー対象外も含む。サーバーの既存の信頼LAN/Origin/Bearer規則を使い、local/lan構成では接続キーを手入力させない。Bearer構成では従来どおり認証が必要。読み取りによる導入・モデルロード・推論は発生しない。
