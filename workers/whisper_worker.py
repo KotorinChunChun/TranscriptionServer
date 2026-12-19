@@ -15,12 +15,33 @@ import time
 MODELS=('tiny','base','small','medium','large-v3-turbo','large-v3')
 CHUNK_SECONDS=300
 MODEL_DIR=None
+LEGACY_MODEL_DIR=None
 EMIT_LOCK=threading.Lock()
 
 def emit(value):
     with EMIT_LOCK:print(json.dumps(value,ensure_ascii=True),flush=True)
 
+def cached_model(model):
+    """Prefer managed weights. Look up legacy snapshots locally, never download into them."""
+    from faster_whisper.utils import download_model
+    for directory,legacy in ((MODEL_DIR,False),(LEGACY_MODEL_DIR,True)):
+        if legacy and not directory:
+            continue
+        try:
+            path=Path(download_model(model,local_files_only=True,cache_dir=directory))
+            required=('model.bin','config.json','tokenizer.json')
+            if all((path/name).is_file() and (path/name).stat().st_size for name in required) and any(
+                    p.is_file() and p.stat().st_size for p in path.glob('vocabulary.*')):
+                return path,legacy
+        except (OSError,ValueError):
+            continue
+    return None,False
+
 def download(model):
+    if LEGACY_MODEL_DIR:
+        cached,_=cached_model(model)
+        if cached:
+            return str(cached)
     # Keep faster-whisper's fixed repository/pattern selection; expose its real tqdm counters.
     import faster_whisper.utils as utils
     from tqdm.auto import tqdm
@@ -67,19 +88,15 @@ def gpu_compute():
     return None
 
 def probe():
-    from faster_whisper.utils import download_model,available_models
+    from faster_whisper.utils import available_models
     import ctranslate2
     compute=gpu_compute();gpu=compute is not None
     result={}
+    legacy_cache={}
     for model in MODELS:
-        state='download_on_first_use'
-        try:
-            path=Path(download_model(model,local_files_only=True,cache_dir=MODEL_DIR))
-            if all((path/name).is_file() for name in ('model.bin','config.json','tokenizer.json')) and any(p.is_file() for p in path.glob('vocabulary.*')):
-                state='installed'
-        except Exception:pass
-        result[model]=state
-    return {'models':[m for m in MODELS if m in available_models()],'availability':result,'gpu':gpu,'gpuComputeType':compute,
+        snapshot,legacy_cache[model]=cached_model(model)
+        result[model]='installed' if snapshot else 'download_on_first_use'
+    return {'models':[m for m in MODELS if m in available_models()],'availability':result,'legacyCache':legacy_cache,'gpu':gpu,'gpuComputeType':compute,
             'requestOptions':['language','prompt','temperature'],
             'gpuNote':'FP32は旧世代GPU向け候補です。CUDAライブラリー/実ロードの検証が必要です。' if compute=='float32' else ''}
 
@@ -97,7 +114,8 @@ def load(config,loaded=None):
         kwargs={'device':device,'compute_type':compute}
         if MODEL_DIR:kwargs['download_root']=MODEL_DIR
         if config.get('threads'):kwargs['cpu_threads']=int(config['threads'])
-        model=WhisperModel(model_id,**kwargs)
+        snapshot,_=cached_model(model_id)
+        model=WhisperModel(str(snapshot) if snapshot else model_id,**kwargs)
     else:model=loaded[1]
     emit({'type':'ready','version':importlib.metadata.version('faster-whisper'),'device':device,'computeType':compute,
           'modelReused':reused,'modelLoadSeconds':round(time.monotonic()-started,4)})
@@ -139,10 +157,12 @@ def recognize(config,loaded=None):
     return key,model
 
 def main():
-    global MODEL_DIR
-    parser=argparse.ArgumentParser();parser.add_argument('--probe',action='store_true');parser.add_argument('--download',choices=MODELS);parser.add_argument('--model-dir');parser.add_argument('--runtime-check',action='store_true');args=parser.parse_args()
+    global MODEL_DIR,LEGACY_MODEL_DIR
+    parser=argparse.ArgumentParser();parser.add_argument('--probe',action='store_true');parser.add_argument('--download',choices=MODELS);parser.add_argument('--model-dir');parser.add_argument('--legacy-model-dir');parser.add_argument('--runtime-check',action='store_true');args=parser.parse_args()
     if args.model_dir:
         MODEL_DIR=str(Path(args.model_dir).resolve())
+        if args.legacy_model_dir:
+            LEGACY_MODEL_DIR=str(Path(args.legacy_model_dir).resolve())
         os.environ['HF_HUB_DISABLE_IMPLICIT_TOKEN']='1'
         os.environ['HF_HOME']=str(Path(MODEL_DIR)/'hub-home')
         os.environ['HUGGINGFACE_HUB_CACHE']=MODEL_DIR

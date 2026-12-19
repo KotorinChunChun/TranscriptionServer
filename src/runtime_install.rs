@@ -144,6 +144,15 @@ fn detected(app: &App, id: &str) -> bool {
 }
 fn managed_only(app: &App, id: &str) -> bool {
     let tools = app.tools();
+    if id == "whisper" {
+        if app.runtime.config.whisper_worker.is_some() {
+            return false;
+        }
+        // Installing into runtimes/ never overwrites the old bundled executable.
+        if tools.uses_bundled_whisper(&app.runtime) {
+            return true;
+        }
+    }
     let root = target(&app.runtime.home, package(id).unwrap());
     let paths: Vec<&Path> = match id {
         "whisper" => tools
@@ -187,7 +196,7 @@ pub async fn refresh_health(app: &App, engines: &Value, native: &Value) {
     );
     let has_rows = |value: &Value| value.as_array().is_some_and(|r| !r.is_empty());
     let speech = has_rows(&native["models"]);
-    let whisper = engine("whisper").is_some_and(|e| has_rows(&e["models"]));
+    let whisper = crate::models::whisper_detected(engines);
     let nemo = engine(crate::nemo::ENGINE).is_some_and(|e| e["runtimeHealthy"] == true);
     *app.runtime_health.lock().unwrap() =
         json!({"speech":speech,"whisper":whisper,"nemo":nemo,"ffmpeg":ffmpeg&&ffprobe});
@@ -207,6 +216,7 @@ pub fn inventory(app: &App) -> Value {
         });
     let rows = PACKAGES.iter().map(|p| {
         let present = detected(app, p.id);
+        let migration = p.id == "whisper" && app.tools().uses_bundled_whisper(&app.runtime);
         let ready = present && health[p.id] == true;
         let staged = p
             .programs
@@ -227,6 +237,8 @@ pub fn inventory(app: &App) -> Value {
         let probe_timed_out = p.id == "whisper" && broken && !restart && whisper_probe_timed_out;
         let message = if probe_timed_out {
             crate::catalog::WHISPER_PROBE_TIMEOUT_REASON
+        } else if migration && ready {
+            "旧同梱ワーカーを使用中です。Whisper専用実行環境への移行は未完了です。"
         } else if broken && !owned {
             "設定された外部実行環境の点検に失敗しました。外部配置は自動修復しません。パスと依存ライブラリを確認してください。"
         } else if broken {
@@ -236,7 +248,7 @@ pub fn inventory(app: &App) -> Value {
         };
         json!({"id":p.id,"label":p.label,"version":p.version,"state":state,
             "detected":present,"healthy":ready&&!restart,"repairable":broken&&owned&&!restart,
-            "installable":cfg!(windows)&&!ready&&!restart&&owned,"restartRequired":restart,
+            "migrationPending":migration,"installable":cfg!(windows)&&(!ready||migration)&&!restart&&owned,"restartRequired":restart,
             "statusMessage":message,"probeTimedOut":probe_timed_out,"maxDownloadBytes":p.max_download,"sourceUrl":p.url})
     });
     json!(rows.collect::<Vec<_>>())
@@ -498,7 +510,10 @@ pub async fn install(app: &App, id: &str, parent_cancel: &CancellationToken) -> 
             "設定された外部実行環境は自動修復しません。配置パスと依存ライブラリを確認してください。"
         )
     }
-    if detected(app, id) && app.runtime_health.lock().unwrap()[id] == true {
+    if detected(app, id)
+        && app.runtime_health.lock().unwrap()[id] == true
+        && !(id == "whisper" && app.tools().uses_bundled_whisper(&app.runtime))
+    {
         bail!("実行環境は検出済みです。上書きしません。")
     }
     let cancel = parent_cancel.child_token();

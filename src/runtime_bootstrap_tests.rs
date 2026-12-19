@@ -102,23 +102,7 @@ fn paused_install<'a>(
 async fn startup_prepares_tools_and_initial_models_without_manual_restart() {
     let root = std::env::temp_dir().join(format!("tc-bootstrap-{}", uuid::Uuid::new_v4()));
     fs::create_dir_all(&root).unwrap();
-    let csc = std::path::PathBuf::from(std::env::var_os("WINDIR").unwrap())
-        .join("Microsoft.NET/Framework64/v4.0.30319/csc.exe");
-    let output = platform::command(&csc)
-        .current_dir(env!("CARGO_MANIFEST_DIR"))
-        .args([
-            "/nologo",
-            &format!("/out:{}", root.join("fixture.exe").display()),
-            "tests\\fixtures\\bootstrap-runtime.cs",
-        ])
-        .output()
-        .await
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stdout)
-    );
+    compile_fixture(&root).await;
     let installer = Some(fixture_install as Installer);
     let background = App::start_with(
         runtime(&root, "background"),
@@ -343,6 +327,89 @@ async fn startup_prepares_tools_and_initial_models_without_manual_restart() {
         fs::read_to_string(root.join("cancelled/installations.txt")).unwrap(),
         "whisper\n"
     );
+    assert!(
+        root.canonicalize()
+            .unwrap()
+            .starts_with(std::env::temp_dir().canonicalize().unwrap())
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+async fn compile_fixture(root: &Path) {
+    let csc = std::path::PathBuf::from(std::env::var_os("WINDIR").unwrap())
+        .join("Microsoft.NET/Framework64/v4.0.30319/csc.exe");
+    let output = platform::command(&csc)
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .args([
+            "/nologo",
+            &format!("/out:{}", root.join("fixture.exe").display()),
+            "tests\\fixtures\\bootstrap-runtime.cs",
+        ])
+        .output()
+        .await
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+}
+
+#[tokio::test]
+async fn bundled_whisper_migrates_and_survives_failed_activation() {
+    let root = std::env::temp_dir().join(format!("tc-migrate-{}", uuid::Uuid::new_v4()));
+    fs::create_dir_all(root.join("worker")).unwrap();
+    compile_fixture(&root).await;
+    let legacy = root.join("worker/WhisperWorker.exe");
+    fs::copy(root.join("fixture.exe"), &legacy).unwrap();
+    let instance = || runtime(&root, "profile");
+    let worker = |app: &App| app.tools().whisper.unwrap().0;
+    let app = App::new(instance()).await.unwrap();
+    assert_eq!(worker(&app), legacy);
+    let inventory = runtime_install::inventory(&app);
+    let row = inventory
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == "whisper")
+        .unwrap();
+    assert_eq!(row["healthy"], true);
+    assert_eq!(row["migrationPending"], true);
+    assert_eq!(row["installable"], true);
+    app.close_fixture().await;
+
+    let app = App::initialize(instance(), Some(fixture_install), CancellationToken::new())
+        .await
+        .unwrap();
+    let managed = runtime_install::managed_program(&app.runtime.home, "whisper", "python").unwrap();
+    assert_eq!(worker(&app), managed);
+    let args = app.tools().whisper.unwrap().1;
+    assert!(args.windows(2).any(|pair| pair[0] == "--legacy-model-dir"
+        && Path::new(&pair[1]) == app.runtime.home.join("models/huggingface/hub")));
+    assert!(legacy.is_file());
+    app.close_fixture().await;
+
+    let mut external = instance();
+    external.config.whisper_worker = Some(legacy.clone());
+    let app = App::new(external).await.unwrap();
+    assert_eq!(worker(&app), legacy);
+    assert!(!app.tools().uses_bundled_whisper(&app.runtime));
+    app.close_fixture().await;
+
+    // Valid receipt, but the replacement fails its process probe.
+    fs::write(&managed, b"not an executable").unwrap();
+    let app = App::new(instance()).await.unwrap();
+    assert_eq!(worker(&app), legacy);
+    crate::models::refresh(&app).await;
+    assert_eq!(worker(&app), legacy);
+    assert!(app.runtime_pending_restart.lock().unwrap().is_empty());
+    assert_eq!(app.runtime_health.lock().unwrap()["whisper"], true);
+    app.close_fixture().await;
+
+    fs::copy(root.join("fixture.exe"), &managed).unwrap();
+    let app = App::new(instance()).await.unwrap();
+    assert_eq!(worker(&app), managed);
+    app.close_fixture().await;
     assert!(
         root.canonicalize()
             .unwrap()

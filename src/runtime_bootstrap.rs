@@ -51,7 +51,9 @@ pub async fn prepare(app: &App, install: Installer) -> Result<()> {
         }
         let id = row["id"].as_str().context("実行環境IDがありません")?;
         let label = row["label"].as_str().unwrap_or(id);
-        if row["healthy"] == true || row["restartRequired"] == true {
+        if (row["healthy"] == true && row["migrationPending"] != true)
+            || row["restartRequired"] == true
+        {
             results.push(json!({"id":id,"state":"reused"}));
             continue;
         }
@@ -101,9 +103,17 @@ pub async fn prepare(app: &App, install: Installer) -> Result<()> {
     }
     activate(app).await?;
     let after = runtime_install::inventory(app);
-    let complete = after
-        .as_array()
-        .is_some_and(|rows| rows.iter().all(|r| r["healthy"] == true));
+    if app.tools().uses_bundled_whisper(&app.runtime)
+        && let Some(row) = results
+            .iter_mut()
+            .find(|r| r["id"] == "whisper" && r["state"] == "installed")
+    {
+        *row = json!({"id":"whisper","state":"error","message":"専用環境の点検に失敗したため旧同梱ワーカーを使用します。"});
+    }
+    let complete = after.as_array().is_some_and(|rows| {
+        rows.iter()
+            .all(|r| r["healthy"] == true && r["migrationPending"] != true)
+    });
     let initial_models = prepare_models(app, install, &preparation_cancel).await?;
     let models_complete = initial_models["state"] == "complete";
     let setup = json!({"state":if complete && models_complete {"complete"} else {"incomplete"},
@@ -219,16 +229,20 @@ pub async fn activate(app: &App) -> Result<()> {
             *slot.lock().await = None;
         }
     }
-    app.replace_tools(Tools::resolve(&app.runtime));
+    let mut tools = Tools::resolve(&app.runtime);
+    if !pending.contains("whisper") && app.tools().uses_bundled_whisper(&app.runtime) {
+        tools.whisper = app.tools().whisper;
+    }
+    app.replace_tools(tools);
     app.runtime_pending_restart.lock().unwrap().clear();
-    crate::models::refresh(app).await;
+    crate::models::refresh_on_activation(app).await;
     let inventory = runtime_install::inventory(app);
     let mut setup = app.runtime_setup.lock().unwrap();
     if setup["state"] != "preparing" {
-        setup["state"] = if inventory
-            .as_array()
-            .is_some_and(|rows| rows.iter().all(|r| r["healthy"] == true))
-        {
+        setup["state"] = if inventory.as_array().is_some_and(|rows| {
+            rows.iter()
+                .all(|r| r["healthy"] == true && r["migrationPending"] != true)
+        }) {
             "complete"
         } else {
             "incomplete"
@@ -236,8 +250,9 @@ pub async fn activate(app: &App) -> Result<()> {
         .into();
         for result in setup["results"].as_array_mut().into_iter().flatten() {
             if inventory.as_array().is_some_and(|rows| {
-                rows.iter()
-                    .any(|r| r["id"] == result["id"] && r["healthy"] == true)
+                rows.iter().any(|r| {
+                    r["id"] == result["id"] && r["healthy"] == true && r["migrationPending"] != true
+                })
             }) {
                 *result = json!({"id":result["id"],"state":"installed"});
             }

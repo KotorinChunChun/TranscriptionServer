@@ -1,4 +1,4 @@
-import importlib.util,sys,types,unittest
+import importlib.util,sys,types,unittest,tempfile
 from pathlib import Path
 from unittest.mock import patch
 spec=importlib.util.spec_from_file_location('whisper_only',Path(__file__).resolve().parents[1]/'workers/whisper_worker.py');worker=importlib.util.module_from_spec(spec);spec.loader.exec_module(worker)
@@ -53,4 +53,32 @@ class DownloadProgress(unittest.TestCase):
             self.assertIs(utils.disabled_tqdm,marker)
             self.assertEqual(emit.call_args.args[0]['percent'],50)
             self.assertEqual(emit.call_args.args[0]['unit'],'bytes')
+class ModelReuse(unittest.TestCase):
+    def test_managed_first_then_offline_legacy_without_a_second_download(self):
+        with tempfile.TemporaryDirectory() as d:
+            managed,legacy=(Path(d)/name for name in ("managed","legacy"))
+            for folder in (managed,legacy):
+                folder.mkdir()
+                for name in ("model.bin","config.json","tokenizer.json","vocabulary.txt"):
+                    (folder/name).write_bytes(b"fixture")
+            def lookup(model,*,cache_dir,local_files_only):
+                self.assertTrue(local_files_only)
+                return str(cache_dir)
+            utils=types.SimpleNamespace(download_model=lookup,available_models=lambda:["base"])
+            loaded=[]
+            package=types.SimpleNamespace(WhisperModel=lambda path,**kwargs:loaded.append(path),utils=utils)
+            with patch.dict(sys.modules,{"faster_whisper":package,"faster_whisper.utils":utils,
+                    "ctranslate2":types.SimpleNamespace()}), patch.object(worker,"MODEL_DIR",str(managed)), \
+                    patch.object(worker,"LEGACY_MODEL_DIR",str(legacy)), patch.object(worker,"emit"), \
+                    patch.object(worker.importlib.metadata,"version",return_value="1.2.1"):
+                self.assertEqual(worker.cached_model("base"),(managed,False))
+                (managed/"model.bin").write_bytes(b"")
+                self.assertTrue(worker.probe()["legacyCache"]["base"])
+                self.assertEqual(worker.download("base"),str(legacy))
+                worker.load({"model":"base","device":"cpu"})
+                self.assertEqual(loaded,[str(legacy)])
+                (legacy/"tokenizer.json").unlink()
+                self.assertEqual(worker.cached_model("base"),(None,False))
+                self.assertEqual(worker.probe()["availability"]["base"],"download_on_first_use")
+
 if __name__=='__main__':unittest.main()

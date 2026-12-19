@@ -25,6 +25,9 @@ fn whisper_cache(tools: &Tools) -> Result<PathBuf> {
             .map(PathBuf::from)
             .context("Whisperの保存先が不正です");
     }
+    default_whisper_cache(tools)
+}
+pub(crate) fn default_whisper_cache(tools: &Tools) -> Result<PathBuf> {
     // Match huggingface_hub's cache precedence, including legacy HUGGINGFACE_HUB_CACHE.
     if let Some(path) =
         environment(tools, "HF_HUB_CACHE").or_else(|| environment(tools, "HUGGINGFACE_HUB_CACHE"))

@@ -94,52 +94,6 @@ pub struct Tools {
 impl Tools {
     pub fn resolve(runtime: &Runtime) -> Self {
         let cfg = &runtime.config;
-        let root = &runtime.root;
-        let worker = cfg
-            .whisper_worker
-            .clone()
-            .unwrap_or_else(|| root.join("worker/WhisperWorker.exe"));
-        let whisper = if worker.is_file() && worker.extension().is_some_and(|v| v != "py") {
-            Some((worker, vec![]))
-        } else if let Some(python) =
-            crate::runtime_install::managed_program(&runtime.home, "whisper", "python")
-        {
-            // Keep the installed Python/dependencies, but use this server's protocol adapter.
-            // An older managed package must not silently ignore new request options.
-            managed_whisper_adapter(&runtime.home).ok().map(|script| {
-                (
-                    python,
-                    vec![
-                        script.to_string_lossy().into_owned(),
-                        "--model-dir".into(),
-                        runtime
-                            .home
-                            .join("models/whisper")
-                            .to_string_lossy()
-                            .into_owned(),
-                    ],
-                )
-            })
-        } else if (runtime.installed || !cfg!(debug_assertions) || cfg.instance_id != "shared")
-            && cfg.whisper_worker.is_none()
-        {
-            None
-        } else {
-            let base = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-            let source = cfg
-                .whisper_worker
-                .clone()
-                .unwrap_or_else(|| base.join("workers/whisper_worker.py"));
-            let python = cfg
-                .whisper_python
-                .clone()
-                .unwrap_or_else(|| base.join("runtime/whisper-python/Scripts/python.exe"));
-            if source.is_file() && python.is_file() {
-                Some((python, vec![source.to_string_lossy().into_owned()]))
-            } else {
-                None
-            }
-        };
         let environment = if cfg.instance_id == "shared" {
             vec![]
         } else {
@@ -164,7 +118,7 @@ impl Tools {
             )))
             .collect()
         };
-        Self {
+        let mut tools = Self {
             environment,
             ffmpeg: runtime_program(&cfg.ffmpeg, runtime, "ffmpeg", "ffmpeg"),
             ffprobe: runtime_program(&cfg.ffprobe, runtime, "ffmpeg", "ffprobe"),
@@ -174,9 +128,69 @@ impl Tools {
                 .home
                 .join("models/nemotron-asr")
                 .join(crate::nemo::FILENAME),
-            whisper,
-        }
+            whisper: None,
+        };
+        tools.whisper = tools.resolve_whisper(runtime);
+        tools
     }
+
+    fn resolve_whisper(&self, runtime: &Runtime) -> Option<(PathBuf, Vec<String>)> {
+        let cfg = &runtime.config;
+        let base = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let script = |source: PathBuf| {
+            let python = cfg
+                .whisper_python
+                .clone()
+                .unwrap_or_else(|| base.join("runtime/whisper-python/Scripts/python.exe"));
+            (source.is_file() && python.is_file())
+                .then(|| (python, vec![source.to_string_lossy().into_owned()]))
+        };
+        if let Some(worker) = &cfg.whisper_worker {
+            if worker.extension().is_some_and(|v| v == "py") {
+                return script(worker.clone());
+            }
+            return worker.is_file().then(|| (worker.clone(), vec![]));
+        }
+        let legacy = bundled_whisper(runtime);
+        if let Some(python) =
+            crate::runtime_install::managed_program(&runtime.home, "whisper", "python")
+            && let Ok(adapter) = managed_whisper_adapter(&runtime.home)
+        {
+            let mut args = vec![
+                adapter.to_string_lossy().into_owned(),
+                "--model-dir".into(),
+                runtime
+                    .home
+                    .join("models/whisper")
+                    .to_string_lossy()
+                    .into_owned(),
+            ];
+            if legacy.is_some()
+                && let Ok(cache) = crate::model_files::default_whisper_cache(self)
+                && cache.is_absolute()
+            {
+                args.extend([
+                    "--legacy-model-dir".into(),
+                    cache.to_string_lossy().into_owned(),
+                ]);
+            }
+            return Some((python, args));
+        }
+        if let Some(exe) = legacy {
+            return Some((exe, vec![]));
+        }
+        if !runtime.installed && cfg!(debug_assertions) && cfg.instance_id == "shared" {
+            return script(base.join("workers/whisper_worker.py"));
+        }
+        None
+    }
+
+    pub fn uses_bundled_whisper(&self, runtime: &Runtime) -> bool {
+        self.whisper
+            .as_ref()
+            .is_some_and(|(exe, _)| bundled_whisper(runtime).as_ref() == Some(exe))
+    }
+
     pub fn command(&self, program: &Path) -> tokio::process::Command {
         let mut command = platform::command(program);
         command.envs(self.environment.iter().map(|(k, v)| (k, v)));
@@ -214,6 +228,11 @@ impl Tools {
         probe_command(self.command(program), program, args, job).await
     }
 }
+pub(crate) fn bundled_whisper(runtime: &Runtime) -> Option<PathBuf> {
+    let exe = runtime.root.join("worker/WhisperWorker.exe");
+    (runtime.config.whisper_worker.is_none() && exe.is_file()).then_some(exe)
+}
+
 fn managed_whisper_adapter(home: &Path) -> Result<PathBuf> {
     use sha2::{Digest, Sha256};
     let bytes = include_bytes!("../workers/whisper_worker.py");
@@ -470,7 +489,7 @@ pub async fn discover(tools: &Tools, job: &platform::Job) -> Value {
                 .is_some_and(|r| r.iter().any(|v| v == *id))
         })
         .map(|(id, label)| {
-            model(
+            let mut row = model(
                 id,
                 label,
                 diar,
@@ -478,7 +497,11 @@ pub async fn discover(tools: &Tools, job: &platform::Job) -> Value {
                     .as_str()
                     .unwrap_or("download_on_first_use"),
                 "whisper_segment",
-            )
+            );
+            if whisper["legacyCache"][*id] == true {
+                row["legacyCache"] = true.into();
+            }
+            row
         })
         .collect::<Vec<_>>();
     let reason = if whisper_probe_timed_out {

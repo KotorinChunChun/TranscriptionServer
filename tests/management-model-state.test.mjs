@@ -78,3 +78,12 @@ test('progress is real, phase-specific, and bulk actions exclude protected model
   assert.deepEqual(bulkCandidates(value,'install-all').map(m=>m.id),['a']);
   assert.deepEqual(bulkCandidates(value,'delete-all').map(m=>m.id),['c']);
 });
+
+test('Whisper migration failure stays visible while the bundled worker serves requests', () => {
+  const runtime = {id:'whisper', state:'detected', healthy:true, migrationPending:true, statusMessage:'移行待ち'};
+  const setup = {results:[{id:'whisper', state:'error', message:'取得に失敗'}]};
+  assert.equal(runtimePresentation(runtime).state, '旧ワーカーで稼働中');
+  assert.equal(runtimePresentation(runtime).error, '移行待ち');
+  assert.equal(runtimePresentation(runtime, null, setup).error, '取得に失敗');
+  assert.equal(runtimePresentation({...runtime, migrationPending:false}, null, setup).error, '');
+});

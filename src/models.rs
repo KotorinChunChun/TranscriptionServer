@@ -45,14 +45,41 @@ fn recommended_models(models: &Value) -> [&'static str; 2] {
     [haas, "qwen/qwen3-asr-1.7b"]
 }
 pub async fn refresh(app: &App) {
+    refresh_tools(app, false).await;
+}
+
+// Only startup and activation have fenced admission and unloaded the old sessions.
+pub(crate) async fn refresh_on_activation(app: &App) {
+    refresh_tools(app, true).await;
+}
+
+async fn refresh_tools(app: &App, activating: bool) {
     *app.runtime_storage.lock().unwrap() = None;
     let scope = match platform::Job::new() {
         Ok(v) => v,
         Err(_) => return,
     };
     // Pending runtimes may inspect/download weights, but recognition keeps startup tools until restart.
-    let inspected = inspection_tools(app);
+    let mut inspected = if activating {
+        app.tools()
+    } else {
+        inspection_tools(app)
+    };
     let mut engines = catalog::discover(&inspected, &scope).await;
+    if activating
+        && !inspected.uses_bundled_whisper(&app.runtime)
+        && let Some(legacy) = catalog::bundled_whisper(&app.runtime)
+        && !whisper_detected(&engines)
+    {
+        let mut fallback = inspected.clone();
+        fallback.whisper = Some((legacy, vec![]));
+        let recovered = catalog::discover(&fallback, &scope).await;
+        if whisper_detected(&recovered) {
+            inspected = fallback;
+            app.replace_tools(inspected.clone());
+            engines = recovered;
+        }
+    }
     let native = if let Some(exe) = &inspected.speech {
         inspected
             .probe_json(exe, &["models".into(), "--json".into()], &scope)
@@ -206,6 +233,9 @@ pub async fn refresh(app: &App) {
                 missing.push("ffmpeg");
             }
             let row = rows.last_mut().unwrap();
+            if engine == "whisper" && found.is_some_and(|m| m["legacyCache"] == true) {
+                row["legacyCache"] = true.into();
+            }
             row["runtimeId"] = runtime_id.into();
             row["missingRuntimes"] = json!(missing);
             row["managementState"] = state.into();
@@ -276,6 +306,7 @@ pub async fn refresh(app: &App) {
         let allowed = row["managementState"] != "disabled_by_policy";
         row["installable"] = (allowed && install_plan(row, &runtimes).is_ok()).into();
         row["deletable"] = (allowed
+            && row["legacyCache"] != true
             && row["modelInstalled"] == true
             && (row["engine"] == "whisper"
                 || row["engine"] == crate::nemo::ENGINE
@@ -285,8 +316,24 @@ pub async fn refresh(app: &App) {
     *app.engines.lock().unwrap() = engines;
     *app.model_inventory.lock().unwrap() = json!(rows);
 }
+pub(crate) fn whisper_detected(engines: &Value) -> bool {
+    engines.as_array().is_some_and(|rows| {
+        rows.iter().any(|row| {
+            row["id"] == "whisper"
+                && row["models"]
+                    .as_array()
+                    .is_some_and(|models| !models.is_empty())
+        })
+    })
+}
+
 fn inspection_tools(app: &App) -> Tools {
-    let tools = Tools::resolve(&app.runtime);
+    let mut tools = Tools::resolve(&app.runtime);
+    let active = app.tools();
+    // A failed managed candidate must not displace a working fallback on refresh.
+    if active.uses_bundled_whisper(&app.runtime) {
+        tools.whisper = active.whisper;
+    }
     let mut pending = app.runtime_pending_restart.lock().unwrap();
     for (id, changed) in [
         (
@@ -772,6 +819,15 @@ pub async fn action(app: Arc<App>, body: Value) -> Result<Value> {
                 {
                     result = Err(error);
                 }
+                if item_action == "install-runtime"
+                    && target == "whisper"
+                    && result.is_ok()
+                    && task.tools().uses_bundled_whisper(&task.runtime)
+                {
+                    result = Err(anyhow::anyhow!(
+                        "専用環境の点検に失敗したため旧同梱ワーカーを使用します。"
+                    ));
+                }
                 refresh(&task).await;
             }
             let (state, message) = match result {
@@ -879,6 +935,18 @@ pub(crate) async fn operate(
         operation_target(app, &model_label(id));
         let tools = inspection_tools(app);
         if engine == "whisper" {
+            if app
+                .model_inventory
+                .lock()
+                .unwrap()
+                .as_array()
+                .is_some_and(|rows| {
+                    rows.iter()
+                        .any(|r| r["id"] == id && r["legacyCache"] == true)
+                })
+            {
+                bail!("旧ワーカーの共有キャッシュは削除できません。")
+            }
             crate::model_files::delete_whisper(&tools, model)?;
         } else if engine == crate::nemo::ENGINE {
             crate::model_files::delete_nemo(&tools)?;

@@ -198,7 +198,7 @@ impl App {
             ),
             update_busy: AtomicBool::new(false),
         });
-        crate::models::refresh(&app).await;
+        crate::models::refresh_on_activation(&app).await;
         if let Some(installer) = installer {
             crate::runtime_bootstrap::prepare(&app, installer).await?;
         }
