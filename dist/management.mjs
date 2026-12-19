@@ -10,7 +10,7 @@ import {
   referenceLoadText,
   modelGroups,
 } from './model-guidance.mjs';
-import {modelPresentation, dependencyPresentation, modelActions, operationText, operationPercent, bulkCandidates, runtimePresentation, runtimeStoragePresentation} from './management-model-state.mjs';
+import {availability, modelPresentation, dependencyPresentation, modelActions, operationText, operationPercent, bulkCandidates, runtimePresentation, runtimeStoragePresentation} from './management-model-state.mjs';
 import {modelBytes, sortModels, nextModelSort, modelSortDirection} from './management-model-list.mjs';
 import {connectionGuide} from './connection-guide.mjs';
 import {bindHistory} from './management-history.mjs';
@@ -218,6 +218,7 @@ function renderRuntimes(value) {
   for (const runtime of runtimes) {
     const view = runtimePresentation(runtime, storage.runtimes?.find(row => row.id === runtime.id), value.runtimeSetup);
     const tr = classed('tr', runtime.healthy ? 'runtime-ready' : 'runtime-missing');
+    tr.dataset.runtimeId = runtime.id;
     const name = make('th', runtime.label);
     name.scope = 'row';
     name.append(classed('div', 'runtime-version', `管理対象版 ${runtime.version}`));
@@ -537,6 +538,27 @@ $('executionForm').onsubmit = async event => {
     $('saveExecution').disabled = false;
   }
 };
+function revealSetup(target, id) {
+  const runtime = target === 'runtime';
+  const container = $(runtime ? 'runtimeSection' : 'modelSection');
+  const key = runtime ? 'runtimeId' : 'modelId';
+  const row = [...container.querySelectorAll('tr')].find(item => id && item.dataset[key] === id);
+  const item = row || container;
+  const group = item.closest('details');
+  if (group) group.open = true;
+  item.tabIndex = -1;
+  item.focus({preventScroll:true});
+  item.scrollIntoView({block:'center'});
+}
+
+function showAvailability(info) {
+  const button = $('availability');
+  if (button.textContent !== info.text) button.textContent = info.text;
+  button.disabled = !info.target;
+  button.title = info.target === 'model' ? '対象モデルを表示' : info.target ? '実行環境を表示' : '';
+  button.onclick = info.target ? () => revealSetup(info.target, info.id) : null;
+}
+
 async function refresh() {
   if (restarting) return;
   try {
@@ -582,10 +604,12 @@ async function refresh() {
       $(button).title = `${targets.length}件が対象。対象外・導入済み・ロード中などは必要に応じて除外します。`;
     }
     renderModels(value);
+    showAvailability(availability(value));
     refreshHistory?.(value);
     const migrated = value.migration ? ' ／ 旧名から移行済み・旧データ保持' : '';
     $('storage').textContent = `データ保存先: ${value.dataDirectory || value.dataFolderName || ''}` + migrated;
   } catch (error) {
+    showAvailability(availability(null));
     if (stopTicket && error instanceof TypeError) {
       $('drainMessage').hidden = true;
       $('cancelDrain').hidden = true;
@@ -653,6 +677,7 @@ $('cancelDrain').onclick = async () => {
 };
 async function restartServer() {
   restarting = true;
+  showAvailability({text:'再起動中'});
   clearInterval(timer);
   $('restartServer').disabled = true;
   try {
@@ -676,6 +701,7 @@ async function restartServer() {
     throw Error('再起動後の接続を確認できません。サーバーの起動状態を確認してください。');
   } catch (error) {
     restarting = false;
+    showAvailability(availability(null));
     timer = setInterval(refresh, 3000);
     message(error.message, true);
   }
@@ -759,6 +785,7 @@ async function start() {
     if (timer) clearInterval(timer);
     timer = setInterval(refresh, 3000);
   } catch (error) {
+    showAvailability(availability(null));
     message(error.message, true);
   }
 }

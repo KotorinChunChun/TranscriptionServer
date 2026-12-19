@@ -576,8 +576,9 @@ pub async fn status(app: &App) -> Result<Value> {
         .iter()
         .map(|n| n.cidr.clone())
         .collect::<Vec<_>>();
+    let health = app.health();
     let network = json!({"urls":app.policy.urls(&app.runtime.config.host),
-        "allowedNetworks":networks,"authMode":app.health()["authMode"]});
+        "allowedNetworks":networks,"authMode":health["authMode"]});
     let tools = json!({"whisper":app.tools().whisper.is_some(),"speech":app.tools().speech.is_some(),
         "nemo":app.tools().nemo.is_some(),"ffmpeg":app.tools().ffmpeg.is_some(),
         "ffprobe":app.tools().ffprobe.is_some()});
@@ -588,6 +589,7 @@ pub async fn status(app: &App) -> Result<Value> {
     let recommended = recommended_models(&models);
     Ok(
         json!({"version":crate::config::VERSION,"models":models,"runtimes":runtimes,"recommendedModels":recommended,
+        "ready":health["ready"],"acceptingJobs":health["acceptingJobs"],
         "restartRequired":restart_required,"restartBlocked":restart_blocked,"loaded":loaded,
         "operation":operation,"busy":app.maintenance.load(Ordering::Acquire),
         "modelResults":app.management_results.lock().unwrap().clone(),
@@ -1548,8 +1550,11 @@ mod tests {
         assert_eq!(row["modelInstalled"], true);
         assert_eq!(row["managementState"], "restart_required");
         assert_eq!(row["loadable"], false);
+        let snapshot = status(&app).await.unwrap();
+        assert_eq!(snapshot["ready"], app.health()["ready"]);
+        assert_eq!(snapshot["acceptingJobs"], app.health()["acceptingJobs"]);
         assert!(
-            status(&app).await.unwrap()["models"]
+            snapshot["models"]
                 .as_array()
                 .unwrap()
                 .iter()

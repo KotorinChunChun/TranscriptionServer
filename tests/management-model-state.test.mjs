@@ -1,6 +1,31 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {modelPresentation,runtimeLabel,processingChoice,dependencyPresentation,modelActions,operationText,operationPercent,bulkCandidates,runtimeStoragePresentation,runtimePresentation} from '../dist/management-model-state.mjs';
+import {availability,modelPresentation,runtimeLabel,processingChoice,dependencyPresentation,modelActions,operationText,operationPercent,bulkCandidates,runtimeStoragePresentation,runtimePresentation} from '../dist/management-model-state.mjs';
+
+test('初回準備・受付可否・停止・切断を区別し、不足箇所を特定する', () => {
+  const runtimes = [{id:'speech',healthy:true},{id:'whisper',healthy:false}];
+  const base = {ready:true,acceptingJobs:true,models:[{engine:'haas',available:true}]};
+  const preparing = availability({...base,runtimes,busy:true,runtimeSetup:{state:'preparing'}});
+  assert.match(preparing.text,/初期準備中.*1\/2/);
+  assert.equal(availability(base).text,'受付可能');
+  assert.deepEqual(availability({...base,runtimes}),{text:'一部利用可能',target:'runtime',id:'whisper'});
+  assert.equal(availability({...base,acceptingJobs:false}).text,'受付停止中');
+  assert.equal(availability({...base,lifecycle:{active:true}}).text,'受付停止中');
+  assert.equal(availability({...base,ready:false}).target,'runtime');
+  assert.equal(availability(null).text,'接続未確認');
+  assert.equal(availability({}).text,'受付状態未確認');
+});
+
+test('補助モデルのみでは受付可能とせず、導入可能な推奨モデルへ案内する', () => {
+  const missing = {managementState:'model_missing',installable:true};
+  const value = {ready:true,acceptingJobs:true,recommendedModels:['b'],
+    models:[{engine:'auxiliary',available:true},{...missing,id:'a'},{...missing,id:'b'}]};
+  assert.deepEqual(availability(value),{text:'要確認（モデル未導入）',target:'model',id:'b'});
+  assert.equal(availability({...value,externalApiReady:true}).text,'受付可能');
+  const automatic = {...missing,availability:'download_on_first_use',id:'c'};
+  assert.equal(availability({...value,models:[automatic]}).text,'受付可能（初回にモデル取得）');
+  assert.equal(availability({...value,ready:false,models:[automatic]}).text,'要確認（モデル未導入）');
+});
 
 test('runtime storage distinguishes measured totals, partial external storage and fixed references',()=>{
   assert.equal(runtimeStoragePresentation().total,'容量未集計');

@@ -30,6 +30,39 @@ const verbs = {
 };
 const isInstalled = model => model.modelInstalled === true || model.availability === 'installed';
 
+export function availability(value) {
+  if (!value) return {text:'接続未確認'};
+  const {runtimeSetup, lifecycle, models = [], runtimes = []} = value;
+  if (lifecycle?.active) return {text:'受付停止中'};
+  if (runtimeSetup?.state === 'preparing') {
+    const count = runtimes.filter(row => row.healthy).length;
+    const detail = runtimes.length ? `（実行環境 ${count}/${runtimes.length}）` : '';
+    return {text:'初期準備中' + detail, target:'runtime', id:value.operation?.model};
+  }
+  if (value.busy || value.acceptingJobs === false) return {text:'受付停止中'};
+  if (value.ready == null || value.acceptingJobs == null) return {text:'受付状態未確認'};
+  const problem = runtimes.find(row => row.restartRequired || row.state === 'runtime_error' || row.healthy === false);
+  const setup = {target:'runtime', id:problem?.id};
+  const recognizers = models.filter(m => m.engine !== 'auxiliary' && m.managementState !== 'disabled_by_policy');
+  const usable = value.ready && (value.externalApiReady || recognizers.some(m => m.available));
+  if (usable) {
+    if (problem || value.restartRequired || runtimeSetup?.state === 'incomplete') {
+      return {text:'一部利用可能', ...setup};
+    }
+    return {text:'受付可能'};
+  }
+  const missing = recognizers.filter(m => m.managementState === 'model_missing' && m.installable);
+  const candidate = missing.find(m => value.recommendedModels?.includes(m.id)) || missing[0];
+  const automatic = missing.find(m => m.availability === 'download_on_first_use');
+  if (value.ready && automatic) {
+    return {text:'受付可能（初回にモデル取得）', target:'model', id:automatic.id};
+  }
+  if (candidate && !recognizers.some(m => m.available)) {
+    return {text:'要確認（モデル未導入）', target:'model', id:candidate.id};
+  }
+  return {text:value.restartRequired ? '要確認（再起動待ち）' : '要確認（実行環境）', ...setup};
+}
+
 export function modelPresentation(model, runtimes = []) {
   const fallback = model.availability === 'installed'
     ? 'installed'
