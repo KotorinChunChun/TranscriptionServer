@@ -12,6 +12,26 @@ import tempfile
 import threading
 import time
 
+def windows_package_path(path):
+    # 深い設定フォルダーでもネイティブ拡張を読み込めるようにする。
+    import ntpath
+    if not isinstance(path, str) or not path or path.startswith(('\\\\?\\', '\\\\.\\')):
+        return path
+    normalized = ntpath.normpath(path)
+    if ntpath.basename(normalized).lower() != 'site-packages' or len(normalized) < 140:
+        return path
+    if normalized.startswith('\\\\'):
+        return '\\\\?\\UNC\\' + normalized[2:]
+    drive, tail = ntpath.splitdrive(normalized)
+    if drive and tail.startswith('\\'):
+        return '\\\\?\\' + normalized
+    return path
+
+
+if __name__ == '__main__' and sys.platform == 'win32':
+    sys.path[:] = [windows_package_path(path) for path in sys.path]
+
+
 MODELS=('tiny','base','small','medium','large-v3-turbo','large-v3')
 CHUNK_SECONDS=300
 MODEL_DIR=None

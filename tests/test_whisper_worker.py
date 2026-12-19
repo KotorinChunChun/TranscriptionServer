@@ -2,6 +2,16 @@ import importlib.util,sys,types,unittest,tempfile
 from pathlib import Path
 from unittest.mock import patch
 spec=importlib.util.spec_from_file_location('whisper_only',Path(__file__).resolve().parents[1]/'workers/whisper_worker.py');worker=importlib.util.module_from_spec(spec);spec.loader.exec_module(worker)
+class PackagePaths(unittest.TestCase):
+    def test_long_native_import_paths(self):
+        parts = '深い階層/' * 32 + 'Lib/site-packages'
+        for root, expected in (('C:/', '\\\\?\\C:\\'), ('//host/share/', '\\\\?\\UNC\\host\\share\\')):
+            actual = worker.windows_package_path(root + parts)
+            self.assertEqual(actual, expected + parts.replace('/', '\\'))
+            self.assertEqual(worker.windows_package_path(actual), actual)
+        for path in ('', parts, 'C:/Lib/site-packages', 'C:/' + parts + '/other'):
+            self.assertEqual(worker.windows_package_path(path), path)
+
 class GpuCompatibility(unittest.TestCase):
     def test_maxwell_float32_is_a_gpu_candidate(self):
         with patch.dict(sys.modules,{'ctranslate2':types.SimpleNamespace(get_cuda_device_count=lambda:1,get_supported_compute_types=lambda _: {'float32'})}):self.assertEqual(worker.gpu_compute(),'float32')
