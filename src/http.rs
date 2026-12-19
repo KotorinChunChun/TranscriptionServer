@@ -17,6 +17,7 @@ use std::{
 };
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
+mod failure;
 mod upload;
 #[derive(Debug)]
 pub struct ApiError(
@@ -369,6 +370,10 @@ async fn route(app: Arc<App>, request: Request<Body>) -> std::result::Result<Res
     }
     if matches!(method, Method::GET | Method::HEAD) {
         if history_path(&path) {
+            if let Some((id, "failure")) = history_job_path(&path) {
+                let job = app.store.get(id)?;
+                return Ok(json_response(json!({"kind":failure::category(&job)})));
+            }
             return job_history(
                 &app,
                 &path,
@@ -1194,11 +1199,30 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(text["segments"][0]["text"], "元字幕");
+        let failed = app
+            .store
+            .create(
+                json!({"status":"error","metadata":{},"error":"FFprobeがありません /private/test"}),
+            )
+            .unwrap();
+        let failed_id = failed["id"].as_str().unwrap();
+        let guidance: Value = client
+            .get(format!("{history_url}/{failed_id}/failure"))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(guidance, json!({"kind":"ffmpeg"}));
         for path in [
             history_url.clone(),
             format!("{history_url}/{id}"),
             format!("{history_url}/{id}/segments"),
             format!("{history_url}/{id}/media"),
+            format!("{history_url}/{failed_id}/failure"),
         ] {
             let denied = client
                 .get(path)

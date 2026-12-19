@@ -42,7 +42,19 @@ export function progressLabel(job, state) {
   return bounded ? `${phase} ${elapsed} / ${stamp(end - start)}` : `${phase} ${elapsed}`;
 }
 
-export function bindHistory(api) {
+const guidance = new Map([
+  ['media', ['音声の形式・長さ・指定範囲を確認できません。', '入力を再生し、範囲を確認してから、必要に応じてWAV形式に変換して再送してください。']],
+  ['realtime_limit', ['リアルタイム枠の上限は30秒です。', '依頼元からファイル処理で再送してください。']],
+  ['model', ['指定したモデルが見つかりません。', 'モデルの導入状態を確認し、利用可能なモデルで再送してください。', 'model']],
+  ['gpu_memory', ['GPUのメモリが不足しました。', '他の処理が終わってから再送するか、依頼元で選択できる場合はCPUをお試しください。']],
+  ['both_devices', ['GPUとCPUの両方で処理に失敗しました。', '実行環境とモデルの状態を確認してください。', 'runtime']],
+  ['ffmpeg', ['音声の読み込みに必要なプログラムが見つかりません。', 'FFmpegとFFprobeの導入状態を確認してください。', 'runtime']],
+  ['runtime', ['実行プログラムを利用できないか、途中で終了しました。', '実行環境の点検結果と入力音声を確認してください。', 'runtime']],
+  ['timeout', ['処理が制限時間を超えました。', '他の処理が終わってから短い範囲で再送してください。']],
+  ['unknown', ['失敗の原因を特定できませんでした。', '入力音声とモデルの状態を確認し、再発時はジョブIDを管理者にお伝えください。']],
+]);
+
+export function bindHistory(api, revealSetup) {
   if (!['localhost', '[::1]'].includes(location.hostname) && !/^127(?:\.\d{1,3}){3}$/.test(location.hostname)) return;
 
   const dialog = $('jobHistory');
@@ -82,10 +94,38 @@ export function bindHistory(api) {
     statusField.setAttribute('aria-live', 'polite');
   }
 
+  async function showFailure(job, request) {
+    if (!['error', 'failed'].includes(job.status)) return;
+    let kind;
+    try {
+      ({kind} = await api(`${endpoint}/${encodeURIComponent(job.id)}/failure`));
+    } catch {
+      // 旧サーバーや通信障害時も例外本文を表示しない。
+    }
+    if (request !== detailRequest || !dialog.open) return;
+    const [reason, action, target] = guidance.get(kind) || guidance.get('unknown');
+    const panel = $('historyFailure');
+    panel.replaceChildren(element('strong', reason), element('p', action));
+    if (target && revealSetup) {
+      const model = target === 'model';
+      const button = element('button', model ? '対象モデルを表示' : '実行環境を表示');
+      button.type = 'button';
+      button.onclick = () => {
+        dialog.close();
+        const id = model ? `${job.engine}/${job.modelId}` : kind === 'ffmpeg' ? 'ffmpeg' : undefined;
+        revealSetup(target, id);
+      };
+      panel.append(button);
+    }
+    panel.hidden = false;
+  }
+
   function clearDetail() {
     detailRequest++;
     statusField = null;
     selected = '';
+    $('historyFailure').hidden = true;
+    $('historyFailure').replaceChildren();
     const media = audioContainer.querySelector('audio, video');
     if (media) {
       media.pause();
@@ -162,7 +202,7 @@ export function bindHistory(api) {
       $('historyResult').hidden = false;
       if (moveFocus) $('historyFileName').focus();
       $('historyTextStatus').textContent = '認識結果を読み込んでいます…';
-      await loadText(request);
+      await Promise.all([loadText(request), showFailure(job, request)]);
     } catch (error) {
       if (request === detailRequest) $('historySelection').textContent = error.message;
     }
@@ -260,6 +300,8 @@ export function bindHistory(api) {
             if (!visible()) return;
             if (detail === detailRequest) {
               showMetadata(final);
+              await showFailure(final, detail);
+              if (detail !== detailRequest || !visible()) return;
               if (more.disabled) continue;
               if (!shown && final.segmentCount) await loadText(detail);
               else if (shown < final.segmentCount) more.hidden = false;

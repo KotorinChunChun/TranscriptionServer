@@ -790,5 +790,5 @@ async function start() {
   }
 }
 if (new URL(location.href).searchParams.get('guide') === '1') openConnectionGuide();
-const refreshHistory = bindHistory(api);
+const refreshHistory = bindHistory(api, revealSetup);
 await start();
