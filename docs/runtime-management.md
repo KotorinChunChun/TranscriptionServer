@@ -101,10 +101,11 @@ v0.1.7以降のsetup/ZIPは本体・Web画面・資料だけです。モデル�
 
 設定フォルダーのinitial-models.jsonへモデルごとの成功を保存します。記録のない既存環境も次回の自動準備時に対象になります。失敗は次回起動で再試行しますが、初期導入に成功した後で管理者が削除したモデルを起動のたびに再取得しません。記録破損時は準備エラーとして報告し、成功扱い・自動初期化をしません。--no-auto-runtimesまたはauto_install_runtimes=falseならモデル自動取得も行いません。
 
-上部の「おすすめモデルを導入」は精度重視のHaas-ja-v1.0とQwen3-ASR 1.7Bだけを対象にします（登録保存容量の合計目安2.84GB、実行環境は別）。未導入分を既存の導入手順で順次処理し、導入済みはスキップします。必要な実行環境は先に導入・反映します。確認ダイアログや常駐ロードは追加しません。処理・転送・更新中は操作できません。
+上部の「おすすめモデルを導入」はHaas と Qwen3-ASR 1.7B を対象にします。点検で Haas-ja-v1.5 対応を確認できた場合は v1.5、それ以外は v1.0 を選びます。未導入分を既存の導入手順で順次処理し、導入済みはスキップします。必要な実行環境は先に導入・反映します。確認ダイアログや常駐ロードは追加しません。処理・転送・更新中は操作できません。
 
 API: GET /api/managementのrecommendedModelsで対象IDを通知し、POST /api/managementへ{"action":"install-recommended"}で開始します。サーバーが対象を固定し、クライアントの追加IDを導入対象へ広げません。
 
 選定は、日本語向けHaasの公式評価と、多言語Qwen3-ASRの上位1.7B構成を参考にしたものです。量子化された本サーバー構成での優劣や、すべての録音での最高精度を保証するものではありません。
+- https://huggingface.co/third-intelligence/Haas-ja-v1.5
 - https://huggingface.co/third-intelligence/Haas-ja-v1.0
 - https://github.com/QwenLM/Qwen3-ASR

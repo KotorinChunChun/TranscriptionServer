@@ -13,7 +13,9 @@ class Fixture {
         if(a[0]=="-version"){Console.WriteLine("ffmpeg/ffprobe version fixture");return 0;}
         if(a[0]=="models") {
             Func<string,string,object> row=(name,task)=>new {name,task,type="q8_0",files=new[]{new {type="q8_0",path=weights,size=8,fetched=File.Exists(weights)}}};
-            Console.WriteLine(json.Serialize(new {models=new[]{row("nemotron-3-diarization","diarization"),row("haas-ja-v1.0","recognition"),row("silero-vad","detection")}}));
+            Console.WriteLine(json.Serialize(new {models=new[]{row("nemotron-3-diarization","diarization"),row("haas-ja-v1.0","recognition"),
+                row("haas-ja-v1.5","recognition"),row("reazonspeech-v2","recognition"),
+                row("parakeet-tdt_ctc-0.6b-ja","recognition"),row("silero-vad","detection")}}));
             return 0;
         }
         if(a[0]=="devices") {Console.WriteLine("{\"devices\":[{\"kind\":\"gpu\"}]}");return 0;}

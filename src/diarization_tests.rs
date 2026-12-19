@@ -117,7 +117,23 @@ async fn standalone_http_separates_without_asr_and_preserves_queue_cancel_unavai
         .unwrap();
     assert_eq!(model["x_meeting"]["task"], "diarization");
     assert_eq!(model["x_meeting"]["availability"], "installed");
-    assert!(rows.iter().any(|r| r["id"] == "haas/haas-ja-v1.0"));
+    assert_eq!(health["modelId"], "haas-ja-v1.5");
+    assert_eq!(
+        app.selected("haas", "", "auto", false).unwrap().1["id"],
+        "haas-ja-v1.5"
+    );
+    for (engine, model) in [
+        ("haas", "haas-ja-v1.0"),
+        ("haas", "haas-ja-v1.5"),
+        ("reazon", "reazonspeech-v2"),
+        ("parakeet", "parakeet-tdt_ctc-0.6b-ja"),
+    ] {
+        assert!(rows.iter().any(|r| r["id"] == format!("{engine}/{model}")));
+        assert_eq!(
+            app.selected(engine, model, "gpu", false).unwrap().1["id"],
+            model
+        );
+    }
     assert!(
         rows.iter()
             .all(|r| r["x_meeting"]["engineId"] != "nemotron-transcribe")

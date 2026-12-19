@@ -189,10 +189,11 @@ async fn startup_prepares_tools_and_initial_models_without_manual_restart() {
     );
     assert!(!app.runtime.home.join("models").exists());
     for p in &runtime_install::PACKAGES {
-        let calls =
-            fs::read_to_string(runtime_install::target(&app.runtime.home, p).join("calls.txt"))
-                .unwrap();
-        assert!(!calls.contains("pull") && !calls.contains("--download"));
+        let dir = runtime_install::target(&app.runtime.home, p);
+        for (name, _) in p.programs {
+            let calls = fs::read_to_string(dir.join(format!("{name}.calls.txt"))).unwrap();
+            assert!(!calls.contains("pull") && !calls.contains("--download"));
+        }
     }
     app.close_fixture().await;
     let app = App::initialize(runtime(&root, "ready"), installer, CancellationToken::new())

@@ -181,7 +181,12 @@ pub async fn refresh(app: &App) {
                 })
             });
             let media = health["ffmpeg"] == true && !pending.contains("ffmpeg");
-            let state = if pending.contains(runtime_id) || pending.contains("ffmpeg") {
+            // The managed speech.cpp 0.10.1 cannot provide Haas v1.5.
+            // Only advertise installation after probing a compatible external runtime.
+            let requires_custom_speech = *model == catalog::HAAS_V15;
+            let state = if requires_custom_speech && !runtime_present {
+                "unsupported"
+            } else if pending.contains(runtime_id) || pending.contains("ffmpeg") {
                 "restart_required"
             } else {
                 management_state(
@@ -204,7 +209,8 @@ pub async fn refresh(app: &App) {
             row["runtimeId"] = runtime_id.into();
             row["missingRuntimes"] = json!(missing);
             row["managementState"] = state.into();
-            let managed = matches!(runtime_id, "whisper" | "speech" | "nemo");
+            let managed =
+                !requires_custom_speech && matches!(runtime_id, "whisper" | "speech" | "nemo");
             let can_support = (supported && healthy) || (managed && (!runtime_present || !healthy));
             row["supported"] = can_support.into();
             row["supportStatus"] = if supported && healthy {
@@ -346,6 +352,9 @@ fn install_plan(model: &Value, runtimes: &Value) -> Result<Vec<String>> {
         .flatten()
         .filter_map(Value::as_str)
     {
+        if id == "speech" && model["id"] == "haas/haas-ja-v1.5" {
+            bail!("Haas-ja-v1.5対応のspeech.cppを指定してください。")
+        }
         let runtime = runtimes
             .as_array()
             .and_then(|rows| rows.iter().find(|r| r["id"] == id))
@@ -1428,6 +1437,20 @@ mod tests {
         let app = App::new(runtime("first-data")).await.unwrap();
         app.scheduler.lock().unwrap().test_memory = Some((131072, 131072));
         assert!(app.tools().speech.is_none());
+        let check_legacy = |app: &App| {
+            let inventory = app.model_inventory.lock().unwrap();
+            let row = inventory
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["id"] == "haas/haas-ja-v1.5")
+                .unwrap();
+            assert_eq!(row["supported"], false);
+            assert_eq!(row["runtimeInstallable"], false);
+            assert_eq!(row["installable"], false);
+            assert_eq!(recommended_models(&inventory)[0], "haas/haas-ja-v1.0");
+        };
+        check_legacy(&app);
         let package = crate::runtime_install::package("speech").unwrap();
         let staged = app.runtime.home.join("runtimes").join(format!(
             "speech-{}-{}",
@@ -1466,6 +1489,7 @@ mod tests {
         );
         app.close_fixture().await;
         let restarted = App::new(runtime("second-data")).await.unwrap();
+        check_legacy(&restarted);
         restarted.scheduler.lock().unwrap().test_memory = Some((131072, 131072));
         let id = "haas/haas-ja-v1.0";
         assert!(

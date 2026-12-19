@@ -6,8 +6,10 @@ class BootstrapFixture {
     static int Main(string[] a) {
         string args = string.Join(" ", a);
         string root = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
-        File.AppendAllText(Path.Combine(root,"calls.txt"), args + "\n");
-        if (Path.GetFileNameWithoutExtension(Assembly.GetExecutingAssembly().Location)=="broken") { Console.WriteLine("{}"); return 0; }
+        // FFmpeg and FFprobe are checked concurrently in the same directory.
+        string program = Path.GetFileNameWithoutExtension(Assembly.GetExecutingAssembly().Location);
+        File.AppendAllText(Path.Combine(root,program+".calls.txt"), args + "\n");
+        if (program=="broken") { Console.WriteLine("{}"); return 0; }
         if (Array.IndexOf(a,"--probe") >= 0) Console.WriteLine("{\"models\":[\"tiny\"],\"availability\":{\"tiny\":\"download_on_first_use\"},\"gpu\":false}");
         else if (args == "-version") Console.WriteLine("ffmpeg fixture version");
         else if (args == "models --json") Console.WriteLine("{\"models\":[{\"name\":\"haas-ja-v1.0\",\"task\":\"recognition\",\"type\":\"q8_0\",\"files\":[{\"type\":\"q8_0\",\"fetched\":false}]}]}");
