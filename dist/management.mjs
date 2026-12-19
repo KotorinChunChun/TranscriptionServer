@@ -582,6 +582,7 @@ async function refresh() {
       $(button).title = `${targets.length}件が対象。対象外・導入済み・ロード中などは必要に応じて除外します。`;
     }
     renderModels(value);
+    refreshHistory?.(value);
     const migrated = value.migration ? ' ／ 旧名から移行済み・旧データ保持' : '';
     $('storage').textContent = `データ保存先: ${value.dataDirectory || value.dataFolderName || ''}` + migrated;
   } catch (error) {
@@ -762,5 +763,5 @@ async function start() {
   }
 }
 if (new URL(location.href).searchParams.get('guide') === '1') openConnectionGuide();
-bindHistory(api);
+const refreshHistory = bindHistory(api);
 await start();
