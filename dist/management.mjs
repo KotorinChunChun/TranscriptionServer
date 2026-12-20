@@ -135,9 +135,9 @@ async function api(path, body, retryToken = true) {
   }
   if (response.status === 401) {
     $('auth').hidden = false;
-    throw Error('接続キーを入力してください。');
+    throw Object.assign(Error('接続キーを入力してください。'), {status:response.status});
   }
-  if (!response.ok) throw Error(errorMessage);
+  if (!response.ok) throw Object.assign(Error(errorMessage), {status:response.status});
   return value;
 }
 async function health() {

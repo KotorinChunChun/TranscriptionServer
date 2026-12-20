@@ -1,6 +1,11 @@
 [hidden]{display:none!important}
 
 #jobHistory{width:min(1080px,calc(100vw - 24px));max-width:none;max-height:calc(100dvh - 24px);overflow:auto}
+#historyFilters{display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin-bottom:12px}
+#historyFilters label{display:grid;gap:4px;min-width:0}
+#historyFilters input,#historyFilters select{font:inherit;min-width:0;padding:6px;box-sizing:border-box;max-width:100%}
+#historyAnnouncement{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+#historyTranscript button{margin-right:8px;padding:3px 8px;font-variant-numeric:tabular-nums}
 .history-grid{display:grid;grid-template-columns:minmax(240px,1fr) minmax(0,1.6fr);gap:18px}
 .history-grid section{min-width:0}
 .history-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px}

@@ -13,6 +13,18 @@
 </main>
 <dialog id="jobHistory" aria-labelledby="jobHistoryTitle">
   <div class="heading"><h2 id="jobHistoryTitle">処理履歴</h2><button id="closeHistory" type="button">閉じる</button></div>
+  <form id="historyFilters" autocomplete="off">
+    <label>受付日（開始）<input type="date" id="historyFrom"></label>
+    <label>受付日（終了）<input type="date" id="historyTo"></label>
+    <label>クライアントID<input type="text" id="historyClient"></label>
+    <label>状態<select id="historyState">
+      <option value="">すべて</option><option value="active">処理中すべて</option>
+      <option value="uploading">受信中</option><option value="queued">待機中</option><option value="running">実行中</option>
+      <option value="complete">完了</option><option value="error">失敗</option><option value="cancelled">取消</option><option value="interrupted">中断</option>
+    </select></label>
+    <button type="submit">絞り込む</button><button type="button" id="clearHistoryFilters">条件を解除</button>
+  </form>
+  <span id="historyAnnouncement" role="status"></span>
   <div class="history-grid">
     <section aria-label="ジョブ一覧">
       <div class="history-actions"><button id="reloadHistory" type="button">更新</button><p id="historyStatus" role="status"></p></div>
