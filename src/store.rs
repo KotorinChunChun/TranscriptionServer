@@ -934,7 +934,7 @@ mod tests {
                 3 => "failed",
                 _ => "complete",
             };
-            let mut job = json!({"id":id,"clientId":if n%2==0{"a"}else{"b"},"createdAt":"2026-01-01T12:00:00.000Z","status":status,"metadata":{}});
+            let mut job = json!({"id":id,"clientId":if n.is_multiple_of(2){"a"}else{"b"},"createdAt":"2026-01-01T12:00:00.000Z","status":status,"metadata":{}});
             Store::put(&store.db.lock().unwrap(), &mut job).unwrap();
         };
         for n in 0..51 {
