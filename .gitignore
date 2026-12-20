@@ -16,3 +16,7 @@ __pycache__/
 *.p12
 *.key
 dist/downloads/
+
+# 開発・実機検証の非公開資料
+/dev/history/*/logs/
+/dev/private/

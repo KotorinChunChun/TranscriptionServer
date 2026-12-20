@@ -9,7 +9,12 @@ use axum::{
 };
 use serde_json::{Value, json};
 use std::{collections::HashMap, net::SocketAddr, path::Path, sync::Arc, time::Duration};
-use tokio::io::{AsyncReadExt, AsyncSeekExt};
+mod history;
+mod media;
+mod subtitles;
+use history::job_history;
+use media::{media_link, mime, send_file, valid_media};
+use subtitles::render;
 
 mod failure;
 mod upload;
@@ -458,22 +463,10 @@ async fn route(app: Arc<App>, request: Request<Body>) -> std::result::Result<Res
                     .await
                 }
                 "media-link" => {
-                    let (path, expires) = if app.runtime.config.server {
-                        let expires = chrono::Utc::now().timestamp() + 43200;
-                        (
-                            format!(
-                                "/api/jobs/{id}/media?expires={expires}&signature={}",
-                                signature(&app, id, expires, false)
-                            ),
-                            Some(
-                                chrono::DateTime::from_timestamp(expires, 0)
-                                    .unwrap()
-                                    .to_rfc3339(),
-                            ),
-                        )
-                    } else {
-                        (format!("/api/jobs/{id}/media"), None)
-                    };
+                    let (path, expires) = media_link(&app, id, false);
+                    let expires = expires
+                        .and_then(|ts| chrono::DateTime::from_timestamp(ts, 0))
+                        .map(|time| time.to_rfc3339());
                     Ok(json_response(json!({"path":path,"expiresAt":expires})))
                 }
                 _ => Err(err(StatusCode::NOT_FOUND, "APIが見つかりません。")),
@@ -630,314 +623,6 @@ fn job_suffix(rest: &str) -> Option<(&str, &str)> {
     id_valid(id).then_some((id, action))
 }
 
-fn history_summary(job: &Value) -> Value {
-    let metadata = &job["metadata"];
-    json!({
-        "id": job["id"], "createdAt": job["createdAt"], "fileName": job["fileName"],
-        "clientId": job["clientId"], "workload": job["workload"], "status": job["status"],
-        "task": job["task"], "segmentCount": job["segmentCount"], "engine": job["engine"],
-        "modelId": job["modelId"].as_str().or_else(|| metadata["modelId"].as_str()),
-        "model": metadata["model"],
-    })
-}
-
-async fn job_history(
-    app: &App,
-    path: &str,
-    range: Option<String>,
-    qs: &HashMap<String, String>,
-) -> std::result::Result<Response, ApiError> {
-    if path == HISTORY {
-        let mut page = app.store.page(25, number(qs, "offset", 0)?, None, None)?;
-        page["jobs"] = page["jobs"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(history_summary)
-            .collect();
-        return Ok(json_response(page));
-    }
-    let Some((id, action)) = history_job_path(path) else {
-        return Err(err(StatusCode::NOT_FOUND, "処理履歴が見つかりません。"));
-    };
-    if action == "segments" {
-        return Ok(json_response(app.store.segments(
-            id,
-            number(qs, "after", 0)? as u64,
-            200,
-        )?));
-    }
-    let job = app.store.get(id)?;
-    let source = app.store.dir.join(id).join("source.media");
-    let filename = job["fileName"].as_str().unwrap_or("");
-    let content_type = match mime(filename) {
-        kind if kind.starts_with("audio/") || kind.starts_with("video/") => kind,
-        _ => "application/octet-stream",
-    };
-    let can_play = job["status"] != "uploading"
-        && job["metadata"]["mediaRemoved"] != true
-        && tokio::fs::metadata(&source)
-            .await
-            .is_ok_and(|m| m.is_file() && m.len() > 0);
-    match action {
-        "" => {
-            let metadata = &job["metadata"];
-            let mut result = history_summary(&job);
-            result["duration"] = job["duration"].clone();
-            result["finishedAt"] = metadata["finishedAt"].clone();
-            result["runSeconds"] = metadata["runSeconds"].clone();
-            result["language"] = metadata["language"].clone();
-            result["diarizationModel"] = metadata["diarizationModel"].clone();
-            result["runtime"] = metadata["runtime"].clone();
-            result["device"] = metadata["actualDevice"]
-                .as_str()
-                .or_else(|| metadata["executionDevice"].as_str())
-                .into();
-            if can_play {
-                let mut media_path = format!("{HISTORY}/{id}/media");
-                if app.runtime.config.server {
-                    let expires = chrono::Utc::now().timestamp() + 43200;
-                    media_path.push_str(&format!(
-                        "?expires={expires}&signature={}",
-                        signature(app, id, expires, true)
-                    ));
-                }
-                result["media"] = json!({"path":media_path,"type":content_type});
-            }
-            Ok(json_response(result))
-        }
-        "media" if can_play => send_file(&source, range, Some(content_type)).await,
-        "media" => Err(err(StatusCode::NOT_FOUND, "入力音声が保存されていません。")),
-        _ => Err(err(StatusCode::NOT_FOUND, "処理履歴が見つかりません。")),
-    }
-}
-fn mime(path: &str) -> &'static str {
-    match Path::new(path)
-        .extension()
-        .and_then(|s| s.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase()
-        .as_str()
-    {
-        "html" => "text/html; charset=utf-8",
-        "css" => "text/css; charset=utf-8",
-        "js" | "mjs" => "text/javascript; charset=utf-8",
-        "json" => "application/json; charset=utf-8",
-        "wav" => "audio/wav",
-        "mp3" => "audio/mpeg",
-        "mp4" => "video/mp4",
-        "webm" => "video/webm",
-        "m4a" => "audio/mp4",
-        "aac" => "audio/aac",
-        "flac" => "audio/flac",
-        "ogg" | "opus" => "audio/ogg",
-        "vtt" => "text/vtt; charset=utf-8",
-        _ => "application/octet-stream",
-    }
-}
-async fn send_file(
-    path: &Path,
-    requested_range: Option<String>,
-    content: Option<&str>,
-) -> std::result::Result<Response, ApiError> {
-    let mut file = tokio::fs::File::open(path)
-        .await
-        .map_err(|_| err(StatusCode::NOT_FOUND, "ファイルがありません。"))?;
-    let size = file.metadata().await?.len();
-    let (mut start, mut end, mut code) = (0, size.saturating_sub(1), StatusCode::OK);
-    if let Some(range) = requested_range.as_deref() {
-        let parsed = (|| {
-            let raw = range.strip_prefix("bytes=")?;
-            let (left, right) = raw.split_once('-')?;
-            if left.is_empty() {
-                let length = right.parse::<u64>().ok()?;
-                if length == 0 {
-                    return None;
-                }
-                Some((size.saturating_sub(length), size.saturating_sub(1)))
-            } else {
-                let start = left.parse::<u64>().ok()?;
-                let end = if right.is_empty() {
-                    size.saturating_sub(1)
-                } else {
-                    right.parse::<u64>().ok()?.min(size.saturating_sub(1))
-                };
-                Some((start, end))
-            }
-        })();
-        if let Some((left, right)) =
-            parsed.filter(|(left, right)| size > 0 && left <= right && *left < size)
-        {
-            start = left;
-            end = right;
-            code = StatusCode::PARTIAL_CONTENT
-        } else {
-            let mut response = StatusCode::RANGE_NOT_SATISFIABLE.into_response();
-            response
-                .headers_mut()
-                .insert("content-range", format!("bytes */{size}").parse().unwrap());
-            return Ok(response);
-        }
-    }
-    let length = if size == 0 { 0 } else { end - start + 1 };
-    file.seek(std::io::SeekFrom::Start(start)).await?;
-    let body = Body::from_stream(tokio_util::io::ReaderStream::new(file.take(length)));
-    let mut response = (code, body).into_response();
-    response
-        .headers_mut()
-        .insert("content-length", length.to_string().parse().unwrap());
-    response.headers_mut().insert(
-        "content-type",
-        content
-            .unwrap_or_else(|| mime(&path.to_string_lossy()))
-            .parse()
-            .unwrap(),
-    );
-    response
-        .headers_mut()
-        .insert("accept-ranges", HeaderValue::from_static("bytes"));
-    if code == StatusCode::PARTIAL_CONTENT {
-        response.headers_mut().insert(
-            "content-range",
-            format!("bytes {start}-{end}/{size}").parse().unwrap(),
-        );
-    }
-    Ok(response)
-}
-fn timestamp(value: f64, comma: bool) -> String {
-    let n = (value.max(0.) * 1000.).round() as u64;
-    format!(
-        "{:02}:{:02}:{:02}{}{:03}",
-        n / 3600000,
-        (n / 60000) % 60,
-        (n / 1000) % 60,
-        if comma { ',' } else { '.' },
-        n % 1000
-    )
-}
-fn render(job: &Value, segments: &[Value], format: &str) -> Response {
-    let text = segments
-        .iter()
-        .filter_map(|s| s["text"].as_str())
-        .collect::<Vec<_>>()
-        .join("\n");
-    if format == "text" {
-        return (
-            [("content-type", "text/plain; charset=utf-8")],
-            format!("{text}\n"),
-        )
-            .into_response();
-    }
-    if matches!(format, "srt" | "vtt") {
-        let mut text = if format == "vtt" {
-            "WEBVTT\n\n".to_string()
-        } else {
-            String::new()
-        };
-        for (i, s) in segments.iter().enumerate() {
-            text.push_str(&format!(
-                "{}\n{} --> {}\n{}\n\n",
-                i + 1,
-                timestamp(s["start"].as_f64().unwrap(), format == "srt"),
-                timestamp(s["end"].as_f64().unwrap(), format == "srt"),
-                s["text"].as_str().unwrap_or("")
-            ))
-        }
-        return (
-            [(
-                "content-type",
-                if format == "vtt" {
-                    "text/vtt; charset=utf-8"
-                } else {
-                    "application/x-subrip; charset=utf-8"
-                },
-            )],
-            text,
-        )
-            .into_response();
-    }
-    let rows = segments
-        .iter()
-        .enumerate()
-        .map(|(i, s)| {
-            let mut row = json!({"id":i,"start":s["start"],"end":s["end"],"text":s["text"]});
-            if format == "verbose_json" {
-                for key in [
-                    "avg_logprob",
-                    "compression_ratio",
-                    "no_speech_prob",
-                    "seek",
-                    "temperature",
-                    "tokens",
-                ] {
-                    if let Some(value) = s.get(key) {
-                        row[key] = value.clone();
-                    }
-                }
-            }
-            if format == "diarized_json" {
-                row["id"] = i.to_string().into();
-                row["type"] = "transcript.text.segment".into();
-                row["speaker"] = s["speaker"].clone()
-            }
-            row
-        })
-        .collect::<Vec<_>>();
-    let mut payload = json!({"text":text,"x_meeting":{"jobId":job["id"],"timestampType":job["metadata"]["timestampType"],"processingMethod":job["device"]}});
-    if format == "verbose_json" {
-        payload["task"] = "transcribe".into();
-        if let Some(language) = crate::recognition::response_language(job) {
-            payload["language"] = language.into();
-        }
-        payload["duration"] = (job["rangeEnd"].as_f64().unwrap_or(0.)
-            - job["rangeStart"].as_f64().unwrap_or(0.))
-        .into();
-        payload["segments"] = json!(rows)
-    } else if format == "diarized_json" {
-        payload["segments"] = json!(rows);
-        payload["task"] = "transcribe".into();
-        payload["duration"] = (job["rangeEnd"].as_f64().unwrap_or(0.)
-            - job["rangeStart"].as_f64().unwrap_or(0.))
-        .into();
-    }
-    json_response(payload)
-}
-fn signature(app: &App, id: &str, expires: i64, history: bool) -> String {
-    use hmac::{Hmac, Mac};
-    let mut mac = Hmac::<sha2::Sha256>::new_from_slice(app.key.as_bytes())
-        .expect("HMAC accepts any key length");
-    let scope = if history {
-        "transcription-history-media:v1"
-    } else {
-        "haas-meeting-media:v1"
-    };
-    mac.update(format!("{scope}\n{id}\n{expires}").as_bytes());
-    hex::encode(mac.finalize().into_bytes())
-}
-fn valid_media(app: &App, path: &str, query: &str) -> bool {
-    let Some((id, "media")) = job_path(path).or_else(|| history_job_path(path)) else {
-        return false;
-    };
-    let pairs = url::form_urlencoded::parse(query.as_bytes())
-        .into_owned()
-        .collect::<Vec<_>>();
-    if pairs.len() != 2 {
-        return false;
-    }
-    let params = pairs.into_iter().collect::<HashMap<_, _>>();
-    let Some(expires) = params
-        .get("expires")
-        .and_then(|s| s.parse::<i64>().ok())
-        .filter(|n| {
-            *n > chrono::Utc::now().timestamp() && *n <= chrono::Utc::now().timestamp() + 43200
-        })
-    else {
-        return false;
-    };
-    params
-        .get("signature")
-        .is_some_and(|s| equal(s, &signature(app, id, expires, history_path(path))))
-}
 fn percent_decode(value: &str) -> std::result::Result<String, ApiError> {
     let mut bytes = vec![];
     let input = value.as_bytes();
@@ -964,6 +649,7 @@ fn percent_decode(value: &str) -> std::result::Result<String, ApiError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::{media::signature, subtitles::timestamp};
     #[tokio::test]
     async fn verbose_response_preserves_measured_whisper_statistics_without_fabricating_them() {
         let job = json!({"id":"job","device":"cpu","rangeStart":0,"rangeEnd":1,"metadata":{"language":"en"}});
