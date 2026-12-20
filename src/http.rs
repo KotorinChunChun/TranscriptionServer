@@ -8,13 +8,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use serde_json::{Value, json};
-use std::{
-    collections::HashMap,
-    net::SocketAddr,
-    path::{Path, PathBuf},
-    sync::Arc,
-    time::Duration,
-};
+use std::{collections::HashMap, net::SocketAddr, path::Path, sync::Arc, time::Duration};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
 mod failure;
@@ -501,9 +495,9 @@ async fn route(app: Arc<App>, request: Request<Body>) -> std::result::Result<Res
             return Err(err(StatusCode::NOT_FOUND, "ファイルがありません。"));
         }
         let root = app.runtime.root.join("dist");
-        let source_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("dist");
-        let root = if cfg!(debug_assertions) && !app.runtime.installed && !root.is_dir() {
-            source_root
+        #[cfg(debug_assertions)]
+        let root = if !app.runtime.installed && !root.is_dir() {
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("dist")
         } else {
             root
         };
@@ -1123,7 +1117,7 @@ mod tests {
         };
         let runtime = crate::config::Runtime {
             config,
-            root: PathBuf::from(env!("CARGO_MANIFEST_DIR")),
+            root: Path::new(env!("CARGO_MANIFEST_DIR")).to_path_buf(),
             home: dir.join("profile"),
             installed: false,
             process_record: None,

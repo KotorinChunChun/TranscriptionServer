@@ -1,10 +1,28 @@
 """Build program-only Rust server and per-user Windows installer."""
-import argparse,hashlib,json,shutil,subprocess,sys,zipfile
+import argparse,hashlib,json,os,shutil,subprocess,sys,zipfile
 from pathlib import Path
 from installer_signing import check_installer_signing, sign_installer
 ROOT=Path(__file__).resolve().parents[1]
 def git(*args):
     return subprocess.run(['git','-c',f'safe.directory={ROOT.as_posix()}',*args],cwd=ROOT,text=True,capture_output=True,check=True).stdout.strip()
+
+def check_source(commit):
+    if git('status', '--porcelain', '--untracked-files=normal') or git('rev-parse', 'HEAD') != commit:
+        raise SystemExit('Source changed during release build')
+
+
+def release_config(target):
+    home = Path.home()
+    cargo_home = Path(os.environ.get('CARGO_HOME') or home / '.cargo')
+    rustflags = ['-C', 'target-feature=+crt-static', '-C', 'link-arg=/PDBALTPATH:%_PDB%']
+    # Redact machine-specific paths from panic locations, debug metadata and the PE's PDB reference.
+    for source, virtual in ((home, '/build-user'), (cargo_home, '/cargo'), (ROOT, '/transcription-server')):
+        resolved = source.resolve()
+        for prefix in dict.fromkeys((str(resolved), resolved.as_posix())):
+            rustflags.append(f'--remap-path-prefix={prefix}={virtual}')
+    return f'target.{target}.rustflags={json.dumps(rustflags)}'
+
+
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('--iscc')
@@ -18,9 +36,10 @@ def main():
         parser.error('--portable-release cannot be combined with --candidate-dir or --iscc')
     with_installer = not (a.program_only or a.portable_release)
     if with_installer and not a.iscc:parser.error('--iscc is required for an installer')
-    if git('status','--porcelain'):raise SystemExit('Commit reviewed source before building release assets')
+    commit = git('rev-parse', 'HEAD')
+    if git('status','--porcelain','--untracked-files=normal'):raise SystemExit('Commit reviewed source before building release assets')
     if with_installer:check_installer_signing()
-    version=json.loads((ROOT/'package.json').read_text(encoding='utf-8-sig'))['version'];commit=git('rev-parse','HEAD')
+    version=json.loads((ROOT/'package.json').read_text(encoding='utf-8-sig'))['version']
     if a.candidate_dir:
         output=a.candidate_dir.resolve();base=(ROOT.parent/'runtime').resolve()
         if output==base or not output.is_relative_to(base) or output.exists():raise SystemExit('Candidate output must be a new child under Services/runtime')
@@ -29,7 +48,9 @@ def main():
         if any(output.glob('*.zip')) or any(output.glob('*setup*.exe')):raise SystemExit('Published release assets are never overwritten; select a new version or candidate directory')
     output.mkdir(parents=True,exist_ok=True);bundle=output/'TranscriptionServer';bundle.mkdir(exist_ok=True)
     target='x86_64-pc-windows-msvc'
-    subprocess.run(['cargo','build','--release','--locked','--target',target,'--config','target.x86_64-pc-windows-msvc.rustflags=["-C","target-feature=+crt-static"]','-j','1'],cwd=ROOT,check=True)
+    subprocess.run(['cargo', 'build', '--release', '--locked', '--target', target,
+                    '--config', release_config(target), '-j', '1'], cwd=ROOT, check=True)
+    check_source(commit)
     core=ROOT/'target'/target/'release'/'TranscriptionServer.exe'
     import pefile
     with pefile.PE(str(core)) as image:
@@ -69,8 +90,10 @@ def main():
                 target=licenses/'rust'/f"{package['name']}-{package['version']}"/file.name;target.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(file,target)
     (bundle/'rust-dependencies.json').write_text(json.dumps(rust_deps,indent=2),encoding='utf-8')
     if any((bundle/name).exists() for name in ('_internal','TranscriptionUpdater.exe','worker','runtime','runtimes','models')):raise SystemExit('Program-only bundle contains an unexpected runtime or model')
+    check_source(commit)
     if with_installer:
         subprocess.run([str(Path(a.iscc).resolve()),f'/DAppVersion={version}',f'/DBundleDir={bundle}',f'/DReleaseDir={output}',str(ROOT/'installer'/'TranscriptionServer.iss')],cwd=ROOT,check=True)
+        check_source(commit)
         sign_installer(output/f'TranscriptionServer-v{version}-setup-x64.exe')
     suffix=f'-candidate-{commit[:8]}' if a.candidate_dir else ''
     binary=output/f'TranscriptionServer-v{version}{suffix}-windows-x64.zip'
@@ -78,6 +101,7 @@ def main():
         for file in sorted(bundle.rglob('*')):
             if file.is_file():archive.write(file,Path('TranscriptionServer')/file.relative_to(bundle))
     if not with_installer:
+        check_source(commit)
         with binary.open('rb') as stream:
             digest = hashlib.file_digest(stream, 'sha256').hexdigest()
         (output/'SHA256SUMS.txt').write_text(f'{digest}  {binary.name}\n',encoding='utf-8')
@@ -86,6 +110,7 @@ def main():
         return
     subprocess.run([sys.executable,str(ROOT/'scripts'/'package-local.py')],cwd=ROOT,check=True)
     source=output/f'TranscriptionServer-v{version}-source.zip';shutil.copy2(ROOT/'dist'/'downloads'/'transcription-server.zip',source)
+    check_source(commit)
     sums=[]
     for file in (binary,source,output/f'TranscriptionServer-v{version}-setup-x64.exe'):
         with file.open('rb') as stream:digest=hashlib.file_digest(stream,'sha256').hexdigest()

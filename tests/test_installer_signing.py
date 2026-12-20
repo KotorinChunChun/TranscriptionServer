@@ -52,6 +52,17 @@ class InstallerSigningTests(unittest.TestCase):
             setup = out / f'TranscriptionServer-v{version}-setup-x64.exe'
             events = []
 
+            def git(*args):
+                if args[0] == 'status':
+                    if mode == 'edited' and 'compile' in events:
+                        return ' M src/main.rs'
+                    if mode == 'edited-at-setup' and 'iscc' in events:
+                        return '?? docs/new.md'
+                    if mode == 'edited-at-package' and 'source' in events:
+                        return 'M  README.md'
+                    return ''
+                return 'different-commit' if mode == 'moved-head' and 'compile' in events else 'fixture-commit'
+
             def preflight():
                 events.append('preflight')
                 if mode == 'preflight-failure': raise RuntimeError('certificate absent')
@@ -59,7 +70,15 @@ class InstallerSigningTests(unittest.TestCase):
             def command(args, **kwargs):
                 if args[:2] == ['cargo', 'metadata']:
                     return SimpleNamespace(stdout='{"packages":[]}')
-                if args[0] == 'cargo': events.append('compile')
+                if args[0] == 'cargo':
+                    events.append('compile')
+                    config = args[args.index('--config') + 1]
+                    self.assertTrue(config.startswith('target.x86_64-pc-windows-msvc.rustflags='))
+                    flags = json.loads(config.split('=', 1)[1])
+                    self.assertIn('target-feature=+crt-static', flags)
+                    self.assertIn('link-arg=/PDBALTPATH:%_PDB%', flags)
+                    self.assertIn(f'--remap-path-prefix={root.resolve()}=/transcription-server', flags)
+                    self.assertEqual(args[args.index('-j') + 1], '1')
                 elif args[0].endswith('ISCC.exe'):
                     events.append('iscc'); setup.write_bytes(b'unsigned')
                 else:
@@ -80,11 +99,14 @@ class InstallerSigningTests(unittest.TestCase):
                                    ProductVersionMS=high, ProductVersionLS=low)
             image = SimpleNamespace(DIRECTORY_ENTRY_IMPORT=[], VS_FIXEDFILEINFO=[info])
             pefile = SimpleNamespace(PE=lambda _: nullcontext(image))
-            with patch.object(module, 'ROOT', root), patch.object(module, 'git', side_effect=lambda *args: '' if args[0] == 'status' else 'fixture-commit'), \
+            with patch.object(module, 'ROOT', root), patch.object(module, 'git', side_effect=git), \
                  patch.object(module, 'check_installer_signing', side_effect=preflight), patch.object(module, 'sign_installer', side_effect=sign), \
                  patch.object(module.subprocess, 'run', side_effect=command), patch.dict(sys.modules, {'pefile': pefile}), \
                  patch.object(sys, 'argv', ['build-release.py', *options]):
                 if mode in ('success', 'portable'): module.main()
+                elif mode in ('edited', 'moved-head', 'edited-at-setup', 'edited-at-package'):
+                    with self.assertRaisesRegex(SystemExit, 'Source changed during release build'):
+                        module.main()
                 elif mode == 'version-mismatch':
                     with self.assertRaisesRegex(SystemExit, 'Rust EXE version does not match'):
                         module.main()
@@ -97,6 +119,14 @@ class InstallerSigningTests(unittest.TestCase):
                 self.assertEqual(events, ['preflight', 'compile', 'iscc', 'sign'])
                 self.assertFalse((out / 'SHA256SUMS.txt').exists())
                 self.assertFalse(list(out.glob('*.zip')))
+            elif mode in ('edited', 'moved-head', 'edited-at-setup', 'edited-at-package'):
+                expected = ['preflight', 'compile']
+                if mode.startswith('edited-at-'):
+                    expected.append('iscc')
+                if mode == 'edited-at-package':
+                    expected.extend(['sign', 'source'])
+                self.assertEqual(events, expected)
+                self.assertFalse((out / 'SHA256SUMS.txt').exists())
             elif mode == 'version-mismatch':
                 self.assertEqual(events, ['preflight', 'compile'])
                 self.assertFalse(setup.exists())
@@ -122,6 +152,22 @@ class InstallerSigningTests(unittest.TestCase):
     def test_portable_release_ships_only_checked_zip(self): self.run_build('portable')
     def test_portable_correction_keeps_four_components(self): self.run_build('portable', '0.1.14.1')
     def test_version_mismatch_stops_before_setup(self): self.run_build('version-mismatch', '0.1.14.1')
+
+    def test_build_stops_on_source_or_head_change(self):
+        for mode in ('edited', 'moved-head', 'edited-at-setup', 'edited-at-package'):
+            with self.subTest(mode=mode):
+                self.run_build(mode)
+
+    def test_release_config_remaps_home_and_custom_cargo_cache(self):
+        module = load('build-release')
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / 'user profile'
+            cargo = Path(tmp) / 'shared cargo'
+            with patch.object(Path, 'home', return_value=home), patch.dict(module.os.environ, {'CARGO_HOME': str(cargo)}):
+                flags = json.loads(module.release_config('x86_64-pc-windows-msvc').split('=', 1)[1])
+            for directory, replacement in ((home, '/build-user'), (cargo, '/cargo')):
+                for prefix in (str(directory.resolve()), directory.resolve().as_posix()):
+                    self.assertIn(f'--remap-path-prefix={prefix}={replacement}', flags)
 
     def test_unsigned_installer_cannot_reach_credentials_or_network(self):
         module = load('publish-release')

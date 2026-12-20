@@ -136,7 +136,10 @@ impl Tools {
 
     fn resolve_whisper(&self, runtime: &Runtime) -> Option<(PathBuf, Vec<String>)> {
         let cfg = &runtime.config;
-        let base = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        #[cfg(debug_assertions)]
+        let base = Path::new(env!("CARGO_MANIFEST_DIR"));
+        #[cfg(not(debug_assertions))]
+        let base = runtime.root.as_path();
         let script = |source: PathBuf| {
             let python = cfg
                 .whisper_python
