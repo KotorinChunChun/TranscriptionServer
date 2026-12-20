@@ -13,6 +13,17 @@ class PackagePaths(unittest.TestCase):
             self.assertEqual(worker.windows_package_path(path), path)
 
     @unittest.skipUnless(sys.platform == 'win32', 'Windows専用')
+    def test_deep_cache_is_extended_before_hub_lookup(self):
+        with tempfile.TemporaryDirectory() as root:
+            short = Path(root).resolve()
+            self.assertEqual(worker.model_cache_path(short), str(short))
+            deep = short / ('音声 path ' * 15 + 'models')
+            cache = worker.model_cache_path(deep)
+            self.assertTrue(cache.startswith('\\\\?\\'))
+            self.assertEqual(worker.model_cache_path(cache), cache)
+            self.assertEqual(Path(cache), worker.native_model_path(deep))
+
+    @unittest.skipUnless(sys.platform == 'win32', 'Windows専用')
     def test_extended_snapshot_only_loads_known_files(self):
         with tempfile.TemporaryDirectory() as root:
             folder = worker.native_model_path(Path(root) / ('long-path-' * 12) / ('model-' * 20))

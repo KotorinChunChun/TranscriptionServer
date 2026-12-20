@@ -145,8 +145,10 @@ impl Tools {
                 .whisper_python
                 .clone()
                 .unwrap_or_else(|| base.join("runtime/whisper-python/Scripts/python.exe"));
-            (source.is_file() && python.is_file())
-                .then(|| (python, vec![source.to_string_lossy().into_owned()]))
+            (source.is_file() && python.is_file()).then(|| {
+                let source = platform::python_script_arg(source);
+                (python, vec![source.to_string_lossy().into_owned()])
+            })
         };
         if let Some(worker) = &cfg.whisper_worker {
             if worker.extension().is_some_and(|v| v == "py") {
@@ -159,6 +161,7 @@ impl Tools {
             crate::runtime_install::managed_program(&runtime.home, "whisper", "python")
             && let Ok(adapter) = managed_whisper_adapter(&runtime.home)
         {
+            let adapter = platform::python_script_arg(adapter);
             let mut args = vec![
                 adapter.to_string_lossy().into_owned(),
                 "--model-dir".into(),
@@ -272,6 +275,30 @@ fn managed_adapter_is_current_and_does_not_replace_runtime_package() {
     assert_eq!(std::fs::read(&old).unwrap(), b"old runtime adapter");
     std::fs::remove_dir_all(dir).unwrap();
 }
+#[cfg(all(test, windows))]
+#[test]
+fn long_whisper_adapter_uses_verbatim_python_argument() {
+    use std::os::windows::ffi::OsStrExt;
+    let root = std::env::temp_dir().join(format!("tc-{}", uuid::Uuid::new_v4()));
+    let len = |p: &Path| p.as_os_str().encode_wide().count();
+    let short = PathBuf::from("workers/whisper_worker.py");
+    assert_eq!(platform::python_script_arg(short.clone()), short);
+    // Include a space and a supplementary character to exercise UTF-16 lengths.
+    let prefix = root.join("音声 🐦");
+    let base = len(&managed_whisper_adapter(&prefix).unwrap());
+    let home = prefix.join("a".repeat(265_usize.saturating_sub(base).max(1)));
+    let script = managed_whisper_adapter(&home).unwrap();
+    assert_eq!(len(&script), 266.max(base + 2));
+    let arg = platform::python_script_arg(script);
+    assert!(arg.to_string_lossy().starts_with(r"\\?\"));
+    assert_eq!(
+        std::fs::read(&arg).unwrap(),
+        include_bytes!("../workers/whisper_worker.py")
+    );
+    assert_eq!(platform::python_script_arg(arg.clone()), arg);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 fn runtime_program(
     explicit: &Option<PathBuf>,
     runtime: &Runtime,

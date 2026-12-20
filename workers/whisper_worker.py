@@ -34,6 +34,8 @@ if __name__ == '__main__' and sys.platform == 'win32':
 
 MODELS=('tiny','base','small','medium','large-v3-turbo','large-v3')
 CHUNK_SECONDS=300
+# Reserve space for repository, snapshot, revision and model file names.
+DEEP_CACHE_LENGTH = 110
 MODEL_DIR=None
 LEGACY_MODEL_DIR=None
 EMIT_LOCK=threading.Lock()
@@ -50,6 +52,14 @@ def native_model_path(path):
     if absolute.startswith('\\\\'):
         return Path('\\\\?\\UNC\\' + absolute[2:])
     return Path('\\\\?\\' + absolute)
+
+
+def model_cache_path(directory):
+    # The Hub checks refs and snapshots before returning a path to the worker.
+    path = Path(directory).resolve()
+    if sys.platform == 'win32' and len(str(path)) >= DEEP_CACHE_LENGTH:
+        path = native_model_path(path)
+    return str(path)
 
 
 def model_from_snapshot(factory, snapshot, model_id, kwargs):
@@ -161,7 +171,7 @@ def load(config,loaded=None):
         if MODEL_DIR:kwargs['download_root']=MODEL_DIR
         if config.get('threads'):kwargs['cpu_threads']=int(config['threads'])
         snapshot,_=cached_model(model_id)
-        if not snapshot and sys.platform == 'win32' and MODEL_DIR and len(MODEL_DIR) >= 110:
+        if not snapshot and sys.platform == 'win32' and MODEL_DIR and len(MODEL_DIR) >= DEEP_CACHE_LENGTH:
             from faster_whisper.utils import download_model
             snapshot = Path(download_model(model_id, cache_dir=MODEL_DIR))
         model=model_from_snapshot(WhisperModel, snapshot, model_id, kwargs)
@@ -209,9 +219,9 @@ def main():
     global MODEL_DIR,LEGACY_MODEL_DIR
     parser=argparse.ArgumentParser();parser.add_argument('--probe',action='store_true');parser.add_argument('--download',choices=MODELS);parser.add_argument('--model-dir');parser.add_argument('--legacy-model-dir');parser.add_argument('--runtime-check',action='store_true');args=parser.parse_args()
     if args.model_dir:
-        MODEL_DIR=str(Path(args.model_dir).resolve())
+        MODEL_DIR=model_cache_path(args.model_dir)
         if args.legacy_model_dir:
-            LEGACY_MODEL_DIR=str(Path(args.legacy_model_dir).resolve())
+            LEGACY_MODEL_DIR=model_cache_path(args.legacy_model_dir)
         os.environ['HF_HUB_DISABLE_IMPLICIT_TOKEN']='1'
         os.environ['HF_HOME']=str(Path(MODEL_DIR)/'hub-home')
         os.environ['HUGGINGFACE_HUB_CACHE']=MODEL_DIR

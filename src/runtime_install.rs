@@ -824,14 +824,15 @@ async fn install_whisper(
         "python314.zip\n.\nLib/site-packages\nimport site\n",
     )?;
     let worker = include_bytes!("../workers/whisper_worker.py");
-    fs::write(unpack.join("whisper_worker.py"), worker)?;
+    let script = unpack.join("whisper_worker.py");
+    fs::write(&script, worker)?;
     progress(app, "probe", total, total);
     let python = unpack.join("python.exe");
     probe(&python, "--version", &python_release.version).await?;
     let scope = platform::Job::new()?;
     let mut command = platform::command(&python);
     command
-        .arg(unpack.join("whisper_worker.py"))
+        .arg(platform::python_script_arg(script))
         .arg("--runtime-check")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

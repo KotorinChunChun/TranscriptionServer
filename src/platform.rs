@@ -1,5 +1,22 @@
 use anyhow::{Result, bail};
-use std::{path::Path, process::Stdio};
+use std::{
+    path::{Path, PathBuf},
+    process::Stdio,
+};
+
+/// Rust can open long Windows paths that embedded Python cannot open as argv[0].
+/// Canonicalizing the existing script gives Python a normalized verbatim path.
+pub fn python_script_arg(path: PathBuf) -> PathBuf {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        if path.as_os_str().encode_wide().count() >= 260 {
+            return path.canonicalize().unwrap_or(path);
+        }
+    }
+    path
+}
+
 pub fn command(program: &Path) -> tokio::process::Command {
     let mut cmd = tokio::process::Command::new(program);
     cmd.stdin(Stdio::null()).kill_on_drop(true);
