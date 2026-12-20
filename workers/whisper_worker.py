@@ -41,6 +41,30 @@ EMIT_LOCK=threading.Lock()
 def emit(value):
     with EMIT_LOCK:print(json.dumps(value,ensure_ascii=True),flush=True)
 
+def native_model_path(path):
+    import ntpath
+    value = str(path)
+    if sys.platform != 'win32' or value.startswith(('\\\\?\\', '\\\\.\\')):
+        return Path(value)
+    absolute = ntpath.abspath(value)
+    if absolute.startswith('\\\\'):
+        return Path('\\\\?\\UNC\\' + absolute[2:])
+    return Path('\\\\?\\' + absolute)
+
+
+def model_from_snapshot(factory, snapshot, model_id, kwargs):
+    # Windows版のネイティブエンジンで開けない長いキャッシュだけをバイト入力に切り替える。
+    if snapshot and sys.platform == 'win32' and len(str(snapshot / 'preprocessor_config.json')) >= 260:
+        folder = native_model_path(snapshot)
+        names = ('config.json', 'model.bin', 'tokenizer.json', 'vocabulary.txt',
+                 'vocabulary.json', 'preprocessor_config.json')
+        files = {name: (folder / name).read_bytes() for name in names if (folder / name).is_file()}
+        if not {'config.json', 'model.bin', 'tokenizer.json'} <= files.keys():
+            raise FileNotFoundError('モデルの保存ファイルが見つかりません')
+        return factory(model_id, files=files, local_files_only=True, **kwargs)
+    return factory(str(snapshot) if snapshot else model_id, **kwargs)
+
+
 def cached_model(model):
     """Prefer managed weights. Look up legacy snapshots locally, never download into them."""
     from faster_whisper.utils import download_model
@@ -49,6 +73,8 @@ def cached_model(model):
             continue
         try:
             path=Path(download_model(model,local_files_only=True,cache_dir=directory))
+            if sys.platform == 'win32' and len(str(path / 'tokenizer.json')) >= 260:
+                path = native_model_path(path)
             required=('model.bin','config.json','tokenizer.json')
             if all((path/name).is_file() and (path/name).stat().st_size for name in required) and any(
                     p.is_file() and p.stat().st_size for p in path.glob('vocabulary.*')):
@@ -135,7 +161,10 @@ def load(config,loaded=None):
         if MODEL_DIR:kwargs['download_root']=MODEL_DIR
         if config.get('threads'):kwargs['cpu_threads']=int(config['threads'])
         snapshot,_=cached_model(model_id)
-        model=WhisperModel(str(snapshot) if snapshot else model_id,**kwargs)
+        if not snapshot and sys.platform == 'win32' and MODEL_DIR and len(MODEL_DIR) >= 110:
+            from faster_whisper.utils import download_model
+            snapshot = Path(download_model(model_id, cache_dir=MODEL_DIR))
+        model=model_from_snapshot(WhisperModel, snapshot, model_id, kwargs)
     else:model=loaded[1]
     emit({'type':'ready','version':importlib.metadata.version('faster-whisper'),'device':device,'computeType':compute,
           'modelReused':reused,'modelLoadSeconds':round(time.monotonic()-started,4)})

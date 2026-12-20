@@ -12,6 +12,22 @@ class PackagePaths(unittest.TestCase):
         for path in ('', parts, 'C:/Lib/site-packages', 'C:/' + parts + '/other'):
             self.assertEqual(worker.windows_package_path(path), path)
 
+    @unittest.skipUnless(sys.platform == 'win32', 'Windows専用')
+    def test_extended_snapshot_only_loads_known_files(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder = worker.native_model_path(Path(root) / ('long-path-' * 12) / ('model-' * 20))
+            folder.mkdir(parents=True)
+            names = {'config.json', 'tokenizer.json', 'model.bin', 'vocabulary.txt'}
+            for name in names | {'unrelated'}:
+                (folder / name).write_bytes(b'fixture')
+            result = worker.model_from_snapshot(lambda name, **kw: kw, folder, 'base', {})
+            self.assertTrue(result['local_files_only'])
+            self.assertEqual(result['files'], {name: b'fixture' for name in names})
+            for name in names | {'unrelated'}:
+                (folder / name).unlink()
+            folder.rmdir()
+            folder.parent.rmdir()
+
 class GpuCompatibility(unittest.TestCase):
     def test_maxwell_float32_is_a_gpu_candidate(self):
         with patch.dict(sys.modules,{'ctranslate2':types.SimpleNamespace(get_cuda_device_count=lambda:1,get_supported_compute_types=lambda _: {'float32'})}):self.assertEqual(worker.gpu_compute(),'float32')
