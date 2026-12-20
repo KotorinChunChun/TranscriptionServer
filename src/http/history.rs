@@ -7,6 +7,89 @@ use axum::{http::StatusCode, response::Response};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
+fn filters(q: &HashMap<String, String>) -> Result<crate::store::HistoryFilter<'_>, ApiError> {
+    use chrono::{Local, NaiveDate, SecondsFormat, TimeZone};
+    let invalid = || err(StatusCode::BAD_REQUEST, "履歴の条件を確認してください。");
+    let day = |name: &str, end: bool| -> Result<Option<String>, ApiError> {
+        let Some(s) = q.get(name) else {
+            return Ok(None);
+        };
+        let date = NaiveDate::parse_from_str(s, "%Y-%m-%d").map_err(|_| invalid())?;
+        if date.to_string() != *s {
+            return Err(invalid());
+        }
+        let d = if end {
+            date.succ_opt().ok_or_else(invalid)?
+        } else {
+            date
+        };
+        let time = Local
+            .from_local_datetime(&d.and_hms_opt(0, 0, 0).unwrap())
+            .earliest()
+            .ok_or_else(invalid)?;
+        Ok(Some(
+            time.to_utc().to_rfc3339_opts(SecondsFormat::Millis, true),
+        ))
+    };
+    let cursor = |name: &str| {
+        q.get(name)
+            .map(|s| {
+                s.split_once('|')
+                    .filter(|(t, id)| {
+                        super::id_valid(id) && chrono::DateTime::parse_from_rfc3339(t).is_ok()
+                    })
+                    .ok_or_else(invalid)
+            })
+            .transpose()
+    };
+    let states: &[&str] = match q.get("status").map(String::as_str) {
+        None => &[],
+        Some("active") => &["uploading", "queued", "running"],
+        Some("complete" | "completed") => &["complete", "completed"],
+        Some("error" | "failed") => &["error", "failed"],
+        Some("cancelled" | "canceled") => &["cancelled", "canceled"],
+        Some("uploading") => &["uploading"],
+        Some("queued") => &["queued"],
+        Some("running") => &["running"],
+        Some("interrupted") => &["interrupted"],
+        _ => return Err(invalid()),
+    };
+    let start = day("from", false)?;
+    let end = day("to", true)?;
+    if matches!((&start,&end),(Some(a),Some(b)) if a>=b) {
+        return Err(invalid());
+    }
+    Ok(crate::store::HistoryFilter {
+        client: q.get("clientId").map(String::as_str),
+        states,
+        start,
+        end,
+        upper: cursor("upper")?,
+        before: cursor("before")?,
+    })
+}
+
+fn progress(summary: &mut Value, job: &Value) {
+    for name in [
+        "revision",
+        "phase",
+        "duration",
+        "processedUntil",
+        "rangeStart",
+        "rangeEnd",
+    ] {
+        summary[name] = job[name].clone();
+    }
+    for name in [
+        "waitSeconds",
+        "runSeconds",
+        "resultGeneration",
+        "recoveryCount",
+    ] {
+        summary[name] = job["metadata"][name].clone();
+    }
+}
+
 fn history_summary(job: &Value) -> Value {
     let metadata = &job["metadata"];
     json!({
@@ -24,6 +107,16 @@ pub(super) async fn job_history(
     range: Option<String>,
     qs: &HashMap<String, String>,
 ) -> std::result::Result<Response, ApiError> {
+    let extended = qs.get("view").is_some_and(|v| v == "progress");
+    if path == HISTORY && extended {
+        let mut page = app.store.history_page(&filters(qs)?)?;
+        for job in page["jobs"].as_array_mut().unwrap() {
+            let mut summary = history_summary(job);
+            progress(&mut summary, job);
+            *job = summary;
+        }
+        return Ok(json_response(page));
+    }
     if path == HISTORY {
         let mut page = app.store.page(25, number(qs, "offset", 0)?, None, None)?;
         page["jobs"] = page["jobs"]
@@ -70,6 +163,9 @@ pub(super) async fn job_history(
                 .as_str()
                 .or_else(|| metadata["executionDevice"].as_str())
                 .into();
+            if extended {
+                progress(&mut result, &job);
+            }
             if can_play {
                 let (media_path, _) = media_link(app, id, true);
                 result["media"] = json!({"path":media_path,"type":content_type});

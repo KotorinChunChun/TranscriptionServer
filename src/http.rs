@@ -849,6 +849,33 @@ mod tests {
         assert_eq!(history["total"], 1);
         assert_eq!(history["jobs"][0]["fileName"], "test.wav");
         assert!(history["jobs"][0].get("metadata").is_none());
+        assert!(history["jobs"][0].get("revision").is_none());
+        let extended: Value = client
+            .get(format!("{history_url}?view=progress&status=complete"))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(extended["total"], 1);
+        assert!(extended["jobs"][0]["revision"].is_number());
+        assert!(extended["jobs"][0].get("metadata").is_none());
+        for bad in [
+            "status=other",
+            "before=invalid",
+            "to=2026-02-29",
+            "from=2026-01-02&to=2026-01-01",
+        ] {
+            let response = client
+                .get(format!("{history_url}?view=progress&{bad}"))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        }
         let details: Value = client
             .get(format!("{history_url}/{id}"))
             .send()
@@ -899,6 +926,7 @@ mod tests {
         assert_eq!(guidance, json!({"kind":"ffmpeg"}));
         for path in [
             history_url.clone(),
+            format!("{history_url}?view=progress&status=complete"),
             format!("{history_url}/{id}"),
             format!("{history_url}/{id}/segments"),
             format!("{history_url}/{id}/media"),

@@ -7,7 +7,9 @@ use std::{
     path::{Path, PathBuf},
     sync::Mutex,
 };
+mod history;
 mod media;
+pub(crate) use history::HistoryFilter;
 use media::regular_job_file;
 pub fn now() -> String {
     chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
@@ -917,6 +919,81 @@ mod tests {
         let store = Store::open(&root).unwrap();
         assert!(!trash.exists());
         assert!(store.get(id).is_err());
+        drop(store);
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn history_keys_keep_pages_stable_and_filter_before_paging() {
+        let (root, store) = fixture();
+        let insert = |n: u32| {
+            let id = format!("{n:032x}");
+            let status = match n {
+                0 => "queued",
+                1 => "running",
+                2 => "uploading",
+                3 => "failed",
+                _ => "complete",
+            };
+            let mut job = json!({"id":id,"clientId":if n%2==0{"a"}else{"b"},"createdAt":"2026-01-01T12:00:00.000Z","status":status,"metadata":{}});
+            Store::put(&store.db.lock().unwrap(), &mut job).unwrap();
+        };
+        for n in 0..51 {
+            insert(n)
+        }
+        let first = store.history_page(&HistoryFilter::default()).unwrap();
+        assert_eq!(first["total"], 51);
+        assert_eq!(first["jobs"].as_array().unwrap().len(), 25);
+        insert(51);
+        let upper = first["upper"].as_str().unwrap().split_once('|');
+        let next = first["next"].as_str().unwrap().split_once('|');
+        let second = store
+            .history_page(&HistoryFilter {
+                upper,
+                before: next,
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(second["offset"], 25);
+        assert_eq!(second["total"], 51);
+        assert_eq!(second["jobs"][0]["id"], format!("{:032x}", 25));
+        let last = store
+            .history_page(&HistoryFilter {
+                upper,
+                before: second["next"].as_str().unwrap().split_once('|'),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(last["offset"], 50);
+        assert_eq!(last["jobs"][0]["id"], format!("{:032x}", 0));
+        assert!(last["next"].is_null());
+        let filtered = store
+            .history_page(&HistoryFilter {
+                client: Some("a"),
+                states: &["uploading", "queued", "running"],
+                start: Some("2026-01-01T12:00:00.000Z".into()),
+                end: Some("2026-01-02T12:00:00.000Z".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(filtered["total"], 2);
+        assert_eq!(
+            store
+                .history_page(&HistoryFilter {
+                    end: Some("2026-01-01T12:00:00.000Z".into()),
+                    ..Default::default()
+                })
+                .unwrap()["total"],
+            0
+        );
+        assert_eq!(
+            store
+                .history_page(&HistoryFilter {
+                    states: &["error", "failed"],
+                    ..Default::default()
+                })
+                .unwrap()["total"],
+            1
+        );
         drop(store);
         fs::remove_dir_all(root).unwrap();
     }
