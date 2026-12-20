@@ -24,6 +24,36 @@ class PackagePaths(unittest.TestCase):
             self.assertEqual(Path(cache), worker.native_model_path(deep))
 
     @unittest.skipUnless(sys.platform == 'win32', 'Windows専用')
+    def test_extended_snapshot_below_max_path_uses_regular_local_path(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder = Path(root).resolve() / ('音声 path ' * 4 + 'models')
+            folder.mkdir()
+            extended = worker.native_model_path(folder)
+            self.assertLess(len(str(extended / 'preprocessor_config.json')), 260)
+            for snapshot in (folder, extended):
+                with self.subTest(snapshot=snapshot):
+                    result = worker.model_from_snapshot(
+                        lambda name, **kw: (name, kw), snapshot, 'base', {'device': 'cpu'})
+                    self.assertEqual(result, (str(folder), {'device': 'cpu'}))
+
+    @unittest.skipUnless(sys.platform == 'win32', 'Windows専用')
+    def test_snapshot_uses_files_when_regular_path_is_not_equivalent(self):
+        extended = Path(r'\\?\C:\models\snapshot')
+        with patch.object(Path, 'samefile', return_value=False):
+            self.assertIsNone(worker.windows_snapshot_path(extended))
+        with patch.object(Path, 'samefile', side_effect=OSError):
+            self.assertIsNone(worker.windows_snapshot_path(extended))
+        self.assertIsNone(worker.windows_snapshot_path(Path(r'\\?\UNC\server\share\snapshot')))
+
+    @unittest.skipUnless(sys.platform == 'win32', 'Windows専用')
+    def test_snapshot_limit_counts_utf16_units(self):
+        base = Path('C:/models')
+        length = len(str(base / 'a' / 'preprocessor_config.json'))
+        short = base / ('a' * (260 - length))
+        self.assertEqual(worker.windows_snapshot_path(short), short)
+        self.assertIsNone(worker.windows_snapshot_path(base / (short.name[:-1] + '🎤')))
+
+    @unittest.skipUnless(sys.platform == 'win32', 'Windows専用')
     def test_extended_snapshot_only_loads_known_files(self):
         with tempfile.TemporaryDirectory() as root:
             folder = worker.native_model_path(Path(root) / ('long-path-' * 12) / ('model-' * 20))

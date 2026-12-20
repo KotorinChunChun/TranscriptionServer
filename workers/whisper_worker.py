@@ -62,9 +62,29 @@ def model_cache_path(directory):
     return str(path)
 
 
+def windows_snapshot_path(snapshot):
+    # Hubの探索に必要な拡張パスは、短くてもCTranslate2で開けない。
+    # 同じフォルダーを通常パスで開ければ、大きな重みのメモリへの複製を避ける。
+    path = Path(str(snapshot).removeprefix('\\\\?\\'))
+    if (path != snapshot and not path.is_absolute()) or str(path).startswith('\\\\.\\'):
+        return None
+    longest = str(path / 'preprocessor_config.json')
+    if len(longest.encode('utf-16-le')) // 2 >= 260:
+        return None
+    if path != snapshot:
+        try:
+            if not path.samefile(snapshot):
+                return None
+        except OSError:
+            return None
+    return path
+
+
 def model_from_snapshot(factory, snapshot, model_id, kwargs):
-    # Windows版のネイティブエンジンで開けない長いキャッシュだけをバイト入力に切り替える。
-    if snapshot and sys.platform == 'win32' and len(str(snapshot / 'preprocessor_config.json')) >= 260:
+    if snapshot and sys.platform == 'win32':
+        path = windows_snapshot_path(snapshot)
+        if path is not None:
+            return factory(str(path), **kwargs)
         folder = native_model_path(snapshot)
         names = ('config.json', 'model.bin', 'tokenizer.json', 'vocabulary.txt',
                  'vocabulary.json', 'preprocessor_config.json')
