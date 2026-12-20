@@ -3,8 +3,8 @@
   "jsonSchemaDialect": "https://json-schema.org/draft/2020-12/schema",
   "info": {
     "title": "TranscriptionServer API",
-    "version": "0.1.23",
-    "description": "未リリース候補の認識APIと独自管理API。OpenAI全仕様互換ではない。既存ジョブ・復旧・資源制御を維持する。管理状態の動的拡張は追加プロパティとして扱う。WebSocketイベントはx-websocket拡張。",
+    "version": "0.1.24",
+    "description": "認識APIと独自管理API。OpenAI全仕様互換ではない。既存ジョブ・復旧・資源制御を維持する。管理状態の動的拡張は追加プロパティとして扱う。WebSocketイベントはx-websocket拡張。",
     "license": {
       "name": "リポジトリのLICENSEを参照"
     }
@@ -16,6 +16,204 @@
     }
   ],
   "paths": {
+    "/api/admin/history": {
+      "get": {
+        "operationId": "listLocalHistory",
+        "summary": "処理履歴一覧（最大25件）",
+        "description": "サーバーPCのローカル接続限定。履歴はキャッシュしない。",
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "offset",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            },
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "処理履歴一覧（最大25件）"
+          },
+          "403": {
+            "description": "サーバーPC以外の接続や別サイトからの要求は不可"
+          }
+        }
+      }
+    },
+    "/api/admin/history/{id}": {
+      "get": {
+        "operationId": "getLocalHistory",
+        "summary": "処理結果・モデル・音声の有無",
+        "description": "サーバーPCのローカル接続限定。履歴はキャッシュしない。",
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "処理結果・モデル・音声の有無"
+          },
+          "403": {
+            "description": "サーバーPC以外の接続や別サイトからの要求は不可"
+          }
+        }
+      }
+    },
+    "/api/admin/history/{id}/segments": {
+      "get": {
+        "operationId": "getLocalHistorySegments",
+        "summary": "字幕の続きを取得（最大200区間）",
+        "description": "サーバーPCのローカル接続限定。履歴はキャッシュしない。",
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "in": "path"
+          },
+          {
+            "name": "after",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            },
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "字幕の続きを取得（最大200区間）"
+          },
+          "403": {
+            "description": "サーバーPC以外の接続や別サイトからの要求は不可"
+          }
+        }
+      }
+    },
+    "/api/admin/history/{id}/media": {
+      "get": {
+        "operationId": "getLocalHistoryMedia",
+        "summary": "保存された入力音声または動画",
+        "description": "サーバーPCのローカル接続限定。履歴はキャッシュしない。",
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "保存された入力音声または動画"
+          },
+          "403": {
+            "description": "サーバーPC以外の接続や別サイトからの要求は不可"
+          },
+          "206": {
+            "description": "指定範囲のデータ"
+          },
+          "404": {
+            "description": "保存された入力がない"
+          }
+        }
+      }
+    },
+    "/api/admin/history/{id}/failure": {
+      "get": {
+        "operationId": "getLocalHistoryFailure",
+        "summary": "処理失敗の分類。例外の原文は含まない。",
+        "description": "サーバーPCのローカル接続限定。履歴はキャッシュしない。",
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "処理失敗の分類。例外の原文は含まない。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "kind"
+                  ],
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "none",
+                        "unknown",
+                        "both_devices",
+                        "gpu_memory",
+                        "model",
+                        "ffmpeg",
+                        "runtime",
+                        "media",
+                        "timeout",
+                        "realtime_limit"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "サーバーPC以外の接続や別サイトからの要求は不可"
+          }
+        }
+      }
+    },
     "/v1/models": {
       "get": {
         "operationId": "listModels",

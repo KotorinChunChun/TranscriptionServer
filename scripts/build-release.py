@@ -29,7 +29,7 @@ def main():
         if any(output.glob('*.zip')) or any(output.glob('*setup*.exe')):raise SystemExit('Published release assets are never overwritten; select a new version or candidate directory')
     output.mkdir(parents=True,exist_ok=True);bundle=output/'TranscriptionServer';bundle.mkdir(exist_ok=True)
     target='x86_64-pc-windows-msvc'
-    subprocess.run(['cargo','build','--release','--locked','--target',target,'--config','target.x86_64-pc-windows-msvc.rustflags=["-C","target-feature=+crt-static"]','-j','4'],cwd=ROOT,check=True)
+    subprocess.run(['cargo','build','--release','--locked','--target',target,'--config','target.x86_64-pc-windows-msvc.rustflags=["-C","target-feature=+crt-static"]','-j','1'],cwd=ROOT,check=True)
     core=ROOT/'target'/target/'release'/'TranscriptionServer.exe'
     import pefile
     with pefile.PE(str(core)) as image:
